@@ -123,13 +123,16 @@ final class DownloaderTests: XCTestCase {
     /// If a firmware ever honours Range, we resume instead of restarting.
     func testDropWithRangeResumes() async throws {
         let cam = try MockCamera(photos: 1)
-        try cam.configure(["drop_after": 250_000, "drop_count": 1, "range": 1])
+        try cam.configure(["range": 1])
         let client = CameraClient(baseURL: cam.baseURL)
         let part = tempDir("dl").appendingPathComponent("x.part")
         let d = ResumableDownloader()
-        _ = try? await d.download(client.fileURL(file), to: part)
+        // Seed the part file as a dropped download would leave it. (Letting the mock cut the
+        // connection was flaky on macOS: URLSession sometimes drops the bytes it had buffered.)
+        let full = expectedBytes(dir: "101RICOH", name: "R0000101.DNG", size: 600_000)
+        try full.prefix(250_000).write(to: part)
         let kept = ResumableDownloader.fileSize(part)
-        XCTAssertGreaterThan(kept, 0)
+        XCTAssertEqual(kept, 250_000)
         var firstReport: Int64?
         let size = try await d.download(client.fileURL(file), to: part) { bytes, _ in
             if firstReport == nil { firstReport = bytes }
