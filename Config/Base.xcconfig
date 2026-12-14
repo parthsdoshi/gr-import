@@ -1,0 +1,7 @@
+// Shared build settings. Don't put your own values here:
+// copy Secrets.example.xcconfig to Secrets.xcconfig (gitignored) and fill that in.
+// The TestFlight workflow writes Secrets.xcconfig from the repo secrets.
+APP_BUNDLE_ID = com.parthsdoshi.grimport
+DEVELOPMENT_TEAM =
+
+#include? "Secrets.xcconfig"

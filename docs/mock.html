@@ -1,0 +1,210 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+:root{--bg:#0d0d0e;--s1:#18181a;--s2:#222225;--line:#2c2c30;--tx:#eeebe5;--t2:#9a968f;--t3:#625f5a;--ac:#ff6b2c;--hot:#ffb23e;--cold:#6fa8ff;--ok:#7fd49a}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#e9e6e0;font-family:-apple-system,"SF Pro Text","Inter","Helvetica Neue",Arial,sans-serif;color:var(--tx);padding:44px 48px 40px}
+h1{color:#1a1a1a;font-size:30px;letter-spacing:-.5px;font-weight:700}
+.sub{color:#5d5a55;font-size:15px;margin:6px 0 30px;max-width:1300px;line-height:1.45}
+.row{display:flex;gap:40px;margin-bottom:22px}
+.cap{color:#1d1d1d;font-size:15px;font-weight:600;margin:12px 4px 0;width:390px}
+.cap span{display:block;font-weight:400;color:#66625c;font-size:13px;margin-top:3px;line-height:1.4}
+.phone{width:390px;height:844px;background:var(--bg);border-radius:52px;overflow:hidden;position:relative;box-shadow:0 0 0 10px #111,0 0 0 11px #3a3a3a,0 30px 60px rgba(0,0,0,.35)}
+.sb{height:50px;display:flex;justify-content:space-between;align-items:flex-end;padding:0 32px 6px;font-size:15px;font-weight:600}
+.island{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:122px;height:35px;background:#000;border-radius:20px}
+.pad{padding:0 18px}
+.mono{font-family:"SF Mono",ui-monospace,Menlo,monospace;font-variant-numeric:tabular-nums}
+.title{font-size:32px;font-weight:700;letter-spacing:-.8px}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--t2);background:var(--s1);border:1px solid var(--line);border-radius:20px;padding:5px 10px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--ok)}
+.seg{display:flex;background:var(--s1);border-radius:10px;padding:3px;gap:3px;font-size:13px}
+.seg div{flex:1;text-align:center;padding:7px 0;border-radius:8px;color:var(--t2)}
+.seg .on{background:var(--s2);color:var(--tx);font-weight:600}
+.chips{display:flex;gap:8px;overflow:hidden;font-size:13px}
+.chip{white-space:nowrap;border:1px solid var(--line);border-radius:16px;padding:6px 11px;color:var(--t2)}
+.chip.on{background:var(--tx);color:#111;border-color:var(--tx);font-weight:600}
+.chip b{font-weight:600;margin-left:3px}
+.day{font-size:13px;color:var(--t2);margin:14px 0 8px;display:flex;justify-content:space-between}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:3px}
+.th{aspect-ratio:2/3;position:relative;border-radius:3px;overflow:hidden}
+.th .b{position:absolute;top:5px;right:5px;font-size:9px;font-weight:700;letter-spacing:.3px;padding:2px 4px;border-radius:4px;background:rgba(0,0,0,.6)}
+.b.hot{color:var(--hot)} .b.cold{color:var(--cold)} .b.pick{color:var(--ac)}
+.th.done::after{content:"";position:absolute;inset:0;background:rgba(13,13,14,.55)}
+.th .ck{position:absolute;bottom:5px;right:5px;z-index:2;width:16px;height:16px;border-radius:50%;background:rgba(255,255,255,.85);color:#111;font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center}
+.th .sel{position:absolute;bottom:5px;left:5px;width:16px;height:16px;border-radius:50%;border:1.5px solid rgba(255,255,255,.8)}
+.dock{z-index:5;position:absolute;left:0;right:0;bottom:0;padding:30px 18px 34px;background:linear-gradient(rgba(13,13,14,0),rgba(13,13,14,.95) 40%,var(--bg))}
+.btn{background:var(--ac);color:#140700;border-radius:16px;padding:15px 18px;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:17px}
+.btn small{font-weight:500;font-size:13px;opacity:.75}
+.ghost{background:var(--s2);color:var(--tx)}
+.card{background:var(--s1);border:1px solid var(--line);border-radius:18px;padding:14px 16px}
+.lbl{font-size:12px;color:var(--t2);text-transform:uppercase;letter-spacing:.8px;font-weight:600}
+.k{color:var(--t2)}
+.sec{font-size:12px;color:var(--t2);text-transform:uppercase;letter-spacing:.8px;font-weight:600;margin:20px 4px 8px}
+.list{background:var(--s1);border-radius:14px;overflow:hidden}
+.li{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line);font-size:15px;gap:10px}
+.li:last-child{border:0}
+.li .d{font-size:12px;color:var(--t2);margin-top:2px;line-height:1.35}
+.tg{width:46px;height:28px;border-radius:15px;background:#39393d;position:relative;flex:none}
+.tg::after{content:"";position:absolute;top:2px;left:2px;width:24px;height:24px;border-radius:50%;background:#fff}
+.tg.on{background:var(--ac)} .tg.on::after{left:20px}
+.tg.dis{opacity:.35}
+.val{color:var(--t2);font-size:15px;white-space:nowrap}
+.tabbar{position:absolute;bottom:0;left:0;right:0;height:84px;border-top:1px solid var(--line);background:rgba(16,16,17,.96);display:flex;justify-content:space-around;padding-top:9px;font-size:10.5px;color:var(--t3)}
+.tabbar div{text-align:center;width:80px}
+.tabbar i{display:block;font-style:normal;font-size:21px;margin-bottom:2px}
+.tabbar .on{color:var(--ac)}
+.slider{height:4px;background:#333;border-radius:2px;position:relative;margin-top:9px}
+.slider .f{position:absolute;top:0;height:4px;background:var(--ac);border-radius:2px}
+.slider .k2{position:absolute;top:-7px;width:18px;height:18px;border-radius:50%;background:#fff;margin-left:-9px}
+.p1{background:linear-gradient(160deg,#3b4a55,#c9b38c 55%,#2a2622)}
+.p2{background:linear-gradient(200deg,#111,#555 40%,#1a1a1a)}
+.p3{background:radial-gradient(circle at 30% 30%,#fff3d6,#e9d2a0 40%,#b98d5a)}
+.p4{background:linear-gradient(180deg,#0a0c12,#1a2030 60%,#06070a)}
+.p5{background:linear-gradient(120deg,#6b6f62,#a7a58f 50%,#3f4038)}
+.p6{background:linear-gradient(170deg,#ddd,#888 50%,#222)}
+.p7{background:linear-gradient(150deg,#7c2f1d,#d9894d 50%,#2b1a12)}
+.p8{background:linear-gradient(180deg,#9fb6c7,#e4ecf0 45%,#5b6b5a)}
+.p9{background:linear-gradient(200deg,#2a3a2d,#6a7f5d 50%,#1b221a)}
+.p10{background:linear-gradient(140deg,#fafafa,#e8e2d4 60%,#cfc5b0)}
+.p11{background:linear-gradient(190deg,#1c1c1c,#3a3a3a 50%,#0b0b0b)}
+.p12{background:linear-gradient(165deg,#4c3b52,#b78e78 50%,#251c22)}
+</style><style>.ic{display:inline-block;width:1em;height:1em;vertical-align:-0.12em;background:currentColor;-webkit-mask-size:contain;-webkit-mask-repeat:no-repeat;-webkit-mask-position:center}
+.ic.sun{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='4.5' fill='black'/%3E%3Cpath d='M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1'/%3E%3C/svg%3E")}
+.ic.moon{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z' fill='black'/%3E%3C/svg%3E")}
+.ic.chk{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E")}
+.ic.heart{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M12 20s-7.5-4.6-7.5-10A4.2 4.2 0 0 1 12 7.6 4.2 4.2 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z'/%3E%3C/svg%3E")}
+.ic.gear{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Ccircle cx='12' cy='12' r='3.2'/%3E%3Cpath d='M12 2.5l1.6 2.6 3-.6.9 2.9 2.8 1.2-.9 2.9 1.6 2.6-2.6 1.6.2 3-3 .3-1.6 2.6-2.4-1.8-2.4 1.8-1.6-2.6-3-.3.2-3L2 14.5l1.6-2.6-.9-2.9 2.8-1.2.9-2.9 3 .6z'/%3E%3C/svg%3E")}
+.ic.cam{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Crect x='2.5' y='6.5' width='19' height='13' rx='2.5'/%3E%3Ccircle cx='13' cy='13' r='3.6'/%3E%3Cpath d='M5.5 6.5V5h4v1.5'/%3E%3C/svg%3E")}
+.ic.look{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='9' fill='none' stroke='black' stroke-width='2'/%3E%3Cpath d='M12 3a9 9 0 0 1 0 18z' fill='black'/%3E%3C/svg%3E")}
+.ic.dotf{-webkit-mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='6' fill='black'/%3E%3C/svg%3E")}
+.tabbar .ic{width:24px;height:24px;display:block;margin:0 auto 3px}
+</style></head><body>
+<h1>GR Import — first mockups</h1>
+<p class="sub">Design direction: a quiet, dark "darkroom" UI that stays out of the photos' way, with one signal-orange accent for whatever needs your attention. Camera readouts use a monospaced face, like the GR's own screen. RAW badges say <i>why</i> a DNG is coming: <b style="color:#b07400"><i class="ic sun"></i> over-exposed</b>, <b style="color:#3b6fc2"><i class="ic moon"></i> under-exposed</b>, or <b style="color:#d4501a"><i class="ic dotf"></i> picked</b>.</p>
+
+<div class="row">
+<!-- 1 GRID -->
+<div><div class="phone"><div class="island"></div><div class="sb"><span>9:41</span><span style="letter-spacing:1px;font-size:13px">5G&nbsp;&nbsp;82%</span></div>
+<div class="pad">
+ <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px">
+  <div class="title">GR IV</div>
+  <div class="pill"><span class="dot"></span>Connected · <span class="mono">82%</span></div>
+ </div>
+ <div class="seg" style="margin:14px 0 12px"><div class="on">SD card · <span class="mono">1,204</span></div><div>Internal · <span class="mono">38</span></div></div>
+ <div class="chips"><div class="chip on">New<b>142</b></div><div class="chip">RAW coming<b>9</b></div><div class="chip">Picked<b>3</b></div><div class="chip">All</div></div>
+ <div class="day"><span>Today · Saturday 13 Dec</span><span style="color:var(--ac)">Select</span></div>
+ <div class="grid">
+  <div class="th p1"><span class="b hot"><i class="ic sun"></i> RAW</span><span class="sel"></span></div><div class="th p2"></div><div class="th p3"><span class="b hot"><i class="ic sun"></i> RAW</span></div><div class="th p4"><span class="b cold"><i class="ic moon"></i> RAW</span></div>
+  <div class="th p5"></div><div class="th p6"><span class="b pick"><i class="ic dotf"></i> RAW</span></div><div class="th p7"></div><div class="th p8"></div>
+  <div class="th p9"></div><div class="th p10"><span class="b hot"><i class="ic sun"></i> RAW</span></div><div class="th p11"><span class="b cold"><i class="ic moon"></i> RAW</span></div><div class="th p12"></div>
+ </div>
+ <div class="day"><span>Friday 12 Dec · imported</span><span>86</span></div>
+ <div class="grid">
+  <div class="th p8 done"><span class="ck"><i class="ic chk"></i></span></div><div class="th p2 done"><span class="ck"><i class="ic chk"></i></span></div><div class="th p5 done"><span class="ck"><i class="ic chk"></i></span></div><div class="th p12 done"><span class="ck"><i class="ic chk"></i></span></div>
+ </div>
+</div>
+<div class="dock"><div class="btn"><span>Import 142 JPG + 9 RAW</span><small class="mono">1.3 GB</small></div></div>
+</div><div class="cap">1 · Camera<span>Opens straight onto what's new since your last import. Imported shots are dimmed with a check, so you never import twice.</span></div></div>
+
+<!-- 2 DETAIL -->
+<div><div class="phone"><div class="island"></div><div class="sb"><span>9:41</span><span style="letter-spacing:1px;font-size:13px">5G&nbsp;&nbsp;82%</span></div>
+<div class="pad" style="display:flex;justify-content:space-between;font-size:15px;margin:6px 0 10px"><span style="color:var(--ac)">‹ Back</span><span class="mono k">R0004127.JPG</span><span style="color:var(--ac)"><i class="ic heart"></i></span></div>
+<div class="p3" style="height:390px;margin:0 0 14px"></div>
+<div class="pad">
+ <div class="card">
+  <div style="display:flex;justify-content:space-between"><span class="lbl">Exposure</span><span class="mono" style="font-size:12px;color:var(--hot)"><i class="ic sun"></i> OVER-EXPOSED</span></div>
+  <svg width="100%" height="64" viewBox="0 0 320 64" style="margin-top:8px"><path d="M0 64 L0 60 C40 58 70 50 100 44 C140 36 170 30 210 22 C250 14 280 8 300 4 L320 0 L320 64Z" fill="#3a3a3e"/><rect x="304" y="0" width="16" height="64" fill="rgba(255,178,62,.35)"/><line x1="304" y1="0" x2="304" y2="64" stroke="#ffb23e" stroke-dasharray="3 3"/></svg>
+  <div style="font-size:13px;color:var(--t2);margin-top:6px;line-height:1.45"><b style="color:var(--tx)" class="mono">6.8%</b> of pixels clipped (your limit: 2%) · metered <b class="mono" style="color:var(--tx)">+1.3 EV</b></div>
+ </div>
+ <div class="list" style="margin-top:12px">
+  <div class="li"><div>Bring the RAW<div class="d">DNG · 24 MB · on because it's over-exposed</div></div><div class="tg on"></div></div>
+  <div class="li"><span class="k">ISO 200 · f/5.6 · 1/250 · 28mm</span><span class="val">Positive Film</span></div>
+ </div>
+</div>
+</div><div class="cap">2 · Photo<span>Shows why the rule fired, with a histogram and the metered EV. You can override it either way for any shot.</span></div></div>
+
+<!-- 3 IMPORTING / RESUME -->
+<div><div class="phone"><div class="island"></div><div class="sb"><span>9:41</span><span style="letter-spacing:1px;font-size:13px">5G&nbsp;&nbsp;82%</span></div>
+<div class="pad">
+ <div class="title" style="margin-top:6px">Importing</div>
+ <div class="card" style="margin-top:14px;border-color:#5a3a1f;background:#1d1611">
+  <div style="font-weight:600;font-size:15px">Camera went to sleep · reconnecting…</div>
+  <div style="font-size:13px;color:var(--t2);margin-top:4px;line-height:1.45">Waking it over Bluetooth. Nothing is lost: 87 photos are already in Photos and the rest of the queue is saved. Closing the app is fine too.</div>
+ </div>
+ <div style="margin:22px 2px 6px;display:flex;justify-content:space-between;align-items:baseline"><span class="mono" style="font-size:40px;font-weight:600;letter-spacing:-1px">87<span style="color:var(--t3)">/151</span></span><span class="mono k" style="font-size:13px">640 MB of 1.3 GB</span></div>
+ <div class="slider" style="margin:0 2px;height:6px"><div class="f" style="width:58%;height:6px;background:var(--t2)"></div></div>
+ <div class="sec">In flight (resumes from here)</div>
+ <div class="list">
+  <div class="li"><span class="mono" style="font-size:13px">R0004128.JPG</span><span class="mono val" style="font-size:13px">62%</span></div>
+  <div class="li"><span class="mono" style="font-size:13px">R0004127.DNG <span style="color:var(--hot)"><i class="ic sun"></i></span></span><span class="mono val" style="font-size:13px">31%</span></div>
+  <div class="li"><span class="mono" style="font-size:13px">R0004129.JPG</span><span class="mono val" style="font-size:13px">waiting</span></div>
+ </div>
+ <div class="sec">Just saved</div>
+ <div class="grid"><div class="th p1"></div><div class="th p7"></div><div class="th p9"></div><div class="th p12"></div></div>
+</div>
+<div class="dock"><div class="btn ghost"><span>Pause</span><small class="mono">4 at a time</small></div></div>
+</div><div class="cap">3 · Import, interrupted<span>The important case: the camera sleeps or the app is killed mid-import. The queue and every file's progress are saved, and it picks up where it stopped.</span></div></div>
+</div>
+
+<div class="row">
+<!-- 4 LOOKS -->
+<div><div class="phone"><div class="island"></div><div class="sb"><span>9:41</span><span style="letter-spacing:1px;font-size:13px">5G&nbsp;&nbsp;82%</span></div>
+<div class="pad">
+ <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><div class="title">Looks</div><span style="color:var(--ac);font-size:15px">Read from camera</span></div>
+ <div class="sec">On the camera</div>
+ <div style="display:flex;flex-direction:column;gap:10px">
+  <div class="card" style="display:flex;gap:12px;align-items:center"><div class="p7" style="width:56px;height:56px;border-radius:12px;flex:none"></div><div style="flex:1"><div class="lbl" style="font-size:11px">Custom 1 · U1</div><div style="font-size:17px;font-weight:600;margin-top:2px">Kodachrome-ish</div><div class="k" style="font-size:12.5px">Positive Film · Sat +1 · Key −1</div></div></div>
+  <div class="card" style="display:flex;gap:12px;align-items:center;border-color:var(--ac)"><div class="p6" style="width:56px;height:56px;border-radius:12px;flex:none"></div><div style="flex:1"><div class="lbl" style="font-size:11px">Custom 2 · U2</div><div style="font-size:17px;font-weight:600;margin-top:2px">Tokyo Night Mono</div><div style="font-size:12.5px;color:var(--ac)">Edited · not written yet</div></div></div>
+  <div class="card" style="display:flex;gap:12px;align-items:center"><div class="p9" style="width:56px;height:56px;border-radius:12px;flex:none"></div><div style="flex:1"><div class="lbl" style="font-size:11px">Custom 3 · U3</div><div style="font-size:17px;font-weight:600;margin-top:2px">Cine Green</div><div class="k" style="font-size:12.5px">Cine Green · Clarity +2 · Grain 1</div></div></div>
+ </div>
+ <div class="sec">Your library</div>
+ <div class="list"><div class="li"><span>Negative Film Warm</span><span class="val">›</span></div><div class="li"><span>Bleach Bypass Street</span><span class="val">›</span></div><div class="li"><span>Paste a recipe…</span><span class="val">›</span></div></div>
+</div>
+<div class="tabbar"><div><i class="ic cam"></i>Camera</div><div class="on"><i class="ic look"></i>Looks</div><div><i class="ic gear"></i>Settings</div></div>
+</div><div class="cap">4 · Looks (Custom 1–3)<span>Reads the three Custom Image Control slots off the camera over Bluetooth. Keep a library of looks and send any of them to a slot.</span></div></div>
+
+<!-- 5 LOOK EDITOR -->
+<div><div class="phone"><div class="island"></div><div class="sb"><span>9:41</span><span style="letter-spacing:1px;font-size:13px">5G&nbsp;&nbsp;82%</span></div>
+<div class="pad">
+ <div style="display:flex;justify-content:space-between;font-size:15px;margin:6px 0 4px"><span style="color:var(--ac)">‹ Looks</span><span class="k">Custom 2</span><span></span></div>
+ <div style="font-size:24px;font-weight:700;letter-spacing:-.4px;margin:8px 0 12px">Tokyo Night Mono</div>
+ <div class="chips" style="margin-bottom:6px"><div class="chip">Standard</div><div class="chip on">Hard Monotone</div><div class="chip">Bleach Bypass</div><div class="chip">Positive Film</div></div>
+ <div class="list" style="margin-top:12px;padding:4px 0">
+  <div style="padding:10px 14px"><div style="display:flex;justify-content:space-between;font-size:14px"><span>High / Low Key</span><span class="mono k">−2</span></div><div class="slider"><div class="f" style="left:25%;width:25%"></div><div class="k2" style="left:25%"></div></div></div>
+  <div style="padding:10px 14px"><div style="display:flex;justify-content:space-between;font-size:14px"><span>Contrast</span><span class="mono k">+3</span></div><div class="slider"><div class="f" style="left:50%;width:37%"></div><div class="k2" style="left:87%"></div></div></div>
+  <div style="padding:10px 14px"><div style="display:flex;justify-content:space-between;font-size:14px"><span>Shading</span><span class="mono k">+1</span></div><div class="slider"><div class="f" style="left:50%;width:12%"></div><div class="k2" style="left:62%"></div></div></div>
+  <div style="padding:10px 14px"><div style="display:flex;justify-content:space-between;font-size:14px"><span>Grain</span><span class="mono k">2</span></div><div class="slider"><div class="f" style="left:0;width:66%"></div><div class="k2" style="left:66%"></div></div></div>
+ </div>
+ <div class="card" style="margin-top:14px">
+  <div class="lbl">Then on the camera (once)</div>
+  <div style="font-size:13.5px;line-height:1.6;margin-top:6px;color:var(--t2)"><b style="color:var(--tx)">1</b> Dial to <b style="color:var(--tx)">U2</b> · Image Control → <b style="color:var(--tx)">Custom 2</b><br><b style="color:var(--tx)">2</b> MENU → Save USER Mode → <b style="color:var(--tx)">U2</b></div>
+ </div>
+</div>
+<div class="dock"><div class="btn"><span>Write to Custom 2</span><small>via Bluetooth</small></div></div>
+</div><div class="cap">5 · Edit a look<span>Only the controls the chosen base image supports. Ricoh doesn't let any app write U1–U3 directly, so the app writes the Custom slot and shows the two-step finish on the camera.</span></div></div>
+
+<!-- 6 SETTINGS -->
+<div><div class="phone"><div class="island"></div><div class="sb"><span>9:41</span><span style="letter-spacing:1px;font-size:13px">5G&nbsp;&nbsp;82%</span></div>
+<div class="pad" style="height:760px;overflow:hidden">
+ <div class="title" style="margin-top:6px">Settings</div>
+ <div class="sec">Bring the RAW (DNG) when</div>
+ <div class="list">
+  <div class="li"><div>Over-exposed<div class="d">over <b class="mono">2%</b> clipped or ≥ <b class="mono">+1.0 EV</b></div></div><div class="tg on"></div></div>
+  <div class="li"><div>Under-exposed<div class="d">over <b class="mono">4%</b> crushed or ≤ <b class="mono">−1.0 EV</b></div></div><div class="tg on"></div></div>
+  <div class="li"><div>I pick it</div><div class="tg on"></div></div>
+  <div class="li"><div>Always<div class="d">every shot, ignore the rules</div></div><div class="tg"></div></div>
+ </div>
+ <div class="sec">Import</div>
+ <div class="list">
+  <div class="li"><span>Import when camera connects</span><div class="tg on"></div></div>
+  <div class="li"><span>Album</span><span class="val">GR IV ›</span></div>
+  <div class="li"><span>JPG + DNG as one photo</span><div class="tg on"></div></div>
+ </div>
+ <div class="sec">After import</div>
+ <div class="list">
+  <div class="li"><div>Tell me when the card is fully imported<div class="d">then it's safe to Format on the camera</div></div><div class="tg on"></div></div>
+  <div class="li" style="opacity:.45"><div>Delete from camera<div class="d">GR IV firmware doesn't allow it</div></div><div class="tg dis"></div></div>
+ </div>
+</div>
+<div class="tabbar"><div><i class="ic cam"></i>Camera</div><div><i class="ic look"></i>Looks</div><div class="on"><i class="ic gear"></i>Settings</div></div>
+</div><div class="cap">6 · Settings<span>JPG only by default. RAW comes over only on these rules, with adjustable limits. Delete stays visible but locked, with the reason.</span></div></div>
+</div>
+</body></html>

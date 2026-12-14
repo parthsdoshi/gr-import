@@ -1,0 +1,8 @@
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+.build/
+.swiftpm/
+.DS_Store
+Config/Secrets.xcconfig
+*.p8

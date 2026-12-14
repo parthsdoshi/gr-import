@@ -1,0 +1,60 @@
+# XcodeGen spec. Run `xcodegen generate` to produce GRImport.xcodeproj.
+# The .xcodeproj is generated, so it's gitignored: edit this file instead.
+name: GRImport
+options:
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+packages:
+  GRKit:
+    path: .          # Package.swift at the repo root: the platform-neutral core and its tests
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+targets:
+  GRImport:
+    type: application
+    platform: iOS
+    sources:
+      - App/Sources
+      - App/Resources
+    dependencies:
+      - package: GRKit
+        product: GRKit
+    entitlements:
+      path: App/GRImport.entitlements
+      properties:
+        com.apple.developer.networking.HotspotConfiguration: true   # join the camera's Wi-Fi
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: "GR Import"
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIUserInterfaceStyle: Dark
+        ITSAppUsesNonExemptEncryption: false
+        NSBluetoothAlwaysUsageDescription: "GR Import uses Bluetooth to wake your Ricoh GR, turn its Wi-Fi on and read or write its Custom Image Control slots."
+        NSPhotoLibraryAddUsageDescription: "GR Import saves the photos you import from your camera to Photos."
+        NSPhotoLibraryUsageDescription: "GR Import puts imported photos into the album you choose."
+        NSLocalNetworkUsageDescription: "GR Import talks to your camera over its own Wi-Fi network to list and download photos."
+        UIBackgroundModes: [bluetooth-central]
+        BGTaskSchedulerPermittedIdentifiers: [$(PRODUCT_BUNDLE_IDENTIFIER).import]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
+        PRODUCT_MODULE_NAME: GRImport
+        TARGETED_DEVICE_FAMILY: "1"   # iPhone only. Per target: XcodeGen's iOS preset sets "1,2" on each target.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    scheme:
+      gatherCoverageData: false

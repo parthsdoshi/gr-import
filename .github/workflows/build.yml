@@ -1,0 +1,44 @@
+# Compiles the app for the Simulator and runs GRKit's tests on a GitHub Mac runner for every
+# pull request and push to main, so Swift errors show up before anyone opens Xcode.
+# Needs no secrets. Free on a public repo.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ${{ vars.MAC_RUNNER || 'macos-26' }}   # standard GitHub Mac runner: free on a public repo. Set the MAC_RUNNER variable to use another (e.g. Shebang's xcode-27).
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use the newest released Xcode on the runner
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | grep -v -i -E "beta|candidate|release_candidate" | sort -V | tail -1)
+          echo "Using $X"
+          sudo xcode-select -s "$X/Contents/Developer"
+          xcodebuild -version
+
+      - name: GRKit tests (camera API, rules, journal, downloads against a mock camera)
+        run: swift test
+
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Build the app for the Simulator
+        run: |
+          xcodebuild build \
+            -project GRImport.xcodeproj \
+            -scheme GRImport \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO

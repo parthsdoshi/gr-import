@@ -1,0 +1,174 @@
+import GRKit
+import SwiftUI
+
+/// Screen 6: import rules, where photos go, and the camera.
+struct SettingsView: View {
+    @EnvironmentObject var model: AppModel
+    @EnvironmentObject var ble: CameraBluetooth
+    @State private var showPairing = false
+    @State private var confirmForget = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                rawSection
+                importSection
+                afterSection
+                cameraSection
+                aboutSection
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.bg)
+            .navigationTitle("Settings")
+            .sheet(isPresented: $showPairing) {
+                PairingView().environmentObject(model).environmentObject(ble)
+            }
+        }
+    }
+
+    private var rawSection: some View {
+        Section {
+            Toggle(isOn: $model.settings.rawWhenOver) {
+                rowText("Over-exposed", detail: String(format: "%.0f%% of pixels clipped white, or compensation ≥ +%.1f EV",
+                                                       model.settings.rules.thresholds.highlightClipFraction * 100,
+                                                       model.settings.rules.thresholds.compensationEV ?? 0))
+            }
+            if model.settings.rawWhenOver {
+                Stepper(value: percent(\.highlightClipFraction), in: 1...30) {
+                    rowText("Clipped-white limit", detail: "\(Int(percent(\.highlightClipFraction).wrappedValue))%")
+                }
+            }
+            Toggle(isOn: $model.settings.rawWhenUnder) {
+                rowText("Under-exposed", detail: String(format: "%.0f%% of pixels crushed black, or compensation ≤ −%.1f EV",
+                                                        model.settings.rules.thresholds.shadowClipFraction * 100,
+                                                        model.settings.rules.thresholds.compensationEV ?? 0))
+            }
+            if model.settings.rawWhenUnder {
+                Stepper(value: percent(\.shadowClipFraction), in: 1...40) {
+                    rowText("Crushed-black limit", detail: "\(Int(percent(\.shadowClipFraction).wrappedValue))%")
+                }
+            }
+            if model.settings.rawWhenOver || model.settings.rawWhenUnder {
+                Toggle(isOn: compensationOn) {
+                    rowText("Count exposure compensation", detail: "You dialled it in because the light was hard")
+                }
+                if model.settings.rules.thresholds.compensationEV != nil {
+                    Stepper(value: compensationValue, in: 0.3...3.0, step: 0.3) {
+                        rowText("Compensation limit", detail: String(format: "±%.1f EV", compensationValue.wrappedValue))
+                    }
+                }
+            }
+            rowText("When you pick it", detail: "Always on: “Bring the RAW” on any photo")
+            Toggle(isOn: $model.settings.rawAlways) {
+                rowText("Always", detail: "Every DNG, ignoring the rules above")
+            }
+        } header: {
+            Text("Bring the RAW (DNG) when")
+        } footer: {
+            Text("JPEGs always come over. A DNG stays on the camera unless one of these applies.")
+        }
+        .listRowBackground(Theme.surface)
+    }
+
+    private var importSection: some View {
+        Section("Import") {
+            Toggle("Import when the camera connects", isOn: $model.settings.importOnConnect)
+            Toggle("JPG + DNG as one photo", isOn: $model.settings.pairRAWWithJPEG)
+            Toggle("Import movies", isOn: $model.settings.rules.includeMovies)
+            Toggle("Save into an album", isOn: $model.settings.useAlbum)
+            if model.settings.useAlbum {
+                TextField("Album name", text: Binding(
+                    get: { model.settings.rules.albumName ?? "GR IV" },
+                    set: { model.settings.rules.albumName = $0.isEmpty ? nil : $0 }
+                ))
+            }
+            Stepper(value: $model.settings.rules.parallelDownloads, in: 1...4) {
+                rowText("Downloads at once", detail: "\(model.settings.rules.parallelDownloads) · the camera's server is small; 3 is the sweet spot")
+            }
+        }
+        .listRowBackground(Theme.surface)
+    }
+
+    private var afterSection: some View {
+        Section("After import") {
+            Toggle(isOn: $model.settings.notifyCardFullyImported) {
+                rowText("Tell me when the card is fully imported", detail: "Then it's safe to format it on the camera")
+            }
+            Toggle(isOn: $model.settings.wifiOffWhenDone) {
+                rowText("Turn the camera's Wi-Fi off when done", detail: "Saves its battery")
+            }
+            Toggle(isOn: .constant(false)) {
+                rowText("Delete from camera", detail: "The GR IV's firmware doesn't let any app delete photos (Wi-Fi, Bluetooth or USB)")
+            }
+            .disabled(true)
+        }
+        .listRowBackground(Theme.surface)
+    }
+
+    private var cameraSection: some View {
+        Section("Camera") {
+            if ble.isPaired {
+                HStack {
+                    Text(ble.pairedName ?? "GR")
+                    Spacer()
+                    Text(model.connection.label).foregroundStyle(Theme.text2)
+                }
+                if let fw = model.props?.firmwareVersion {
+                    HStack { Text("Firmware"); Spacer(); Text(fw).font(Theme.mono(14)).foregroundStyle(Theme.text2) }
+                }
+                Button("Pair again") { showPairing = true }
+                Button("Forget this camera", role: .destructive) { confirmForget = true }
+                    .confirmationDialog("Forget the camera?", isPresented: $confirmForget) {
+                        Button("Forget", role: .destructive) { model.disconnect(); ble.forget() }
+                    } message: {
+                        Text("Also remove this iPhone from the camera's Paired Devices list, and the camera from iOS Bluetooth settings, before pairing again.")
+                    }
+            } else {
+                Button("Pair camera") { showPairing = true }
+            }
+            if model.connection == .connected {
+                Button("Disconnect") { model.disconnect() }
+            }
+        }
+        .listRowBackground(Theme.surface)
+    }
+
+    private var aboutSection: some View {
+        Section {
+            Text("Built on community reverse-engineering of the GR's Wi-Fi and Bluetooth protocols (jeph/gr-photo, Ricoh-GRMod, CameraSync). Not made by Ricoh.")
+                .font(.system(size: 12)).foregroundStyle(Theme.text2)
+        }
+        .listRowBackground(Theme.surface)
+    }
+
+    // MARK: Helpers
+
+    private func rowText(_ title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            Text(detail).font(.system(size: 12)).foregroundStyle(Theme.text2)
+        }
+    }
+
+    /// A fraction threshold shown as whole percent.
+    private func percent(_ key: WritableKeyPath<ExposureThresholds, Double>) -> Binding<Double> {
+        Binding(
+            get: { (model.settings.rules.thresholds[keyPath: key] * 100).rounded() },
+            set: { model.settings.rules.thresholds[keyPath: key] = $0 / 100 }
+        )
+    }
+
+    private var compensationOn: Binding<Bool> {
+        Binding(
+            get: { model.settings.rules.thresholds.compensationEV != nil },
+            set: { model.settings.rules.thresholds.compensationEV = $0 ? 1.7 : nil }
+        )
+    }
+
+    private var compensationValue: Binding<Double> {
+        Binding(
+            get: { model.settings.rules.thresholds.compensationEV ?? 1.7 },
+            set: { model.settings.rules.thresholds.compensationEV = ($0 * 10).rounded() / 10 }
+        )
+    }
+}
