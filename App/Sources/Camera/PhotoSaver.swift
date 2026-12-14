@@ -64,6 +64,7 @@ final class PhotoSaver: PhotoLibrarySink, @unchecked Sendable {
         let resources = Self.resources(for: shot, pair: opts.pairRAWWithJPEG)
         guard !resources.isEmpty else { throw SaveError.nothingToSave }
         let box = IDBox()
+        let target = collection  // a let, so the change block captures no var
         try await PHPhotoLibrary.shared().performChanges {
             var placeholders: [PHObjectPlaceholder] = []
             for asset in resources {
@@ -77,7 +78,7 @@ final class PhotoSaver: PhotoLibrarySink, @unchecked Sendable {
                 if let p = request.placeholderForCreatedAsset { placeholders.append(p) }
             }
             box.set(placeholders.first?.localIdentifier)
-            if let collection, let change = PHAssetCollectionChangeRequest(for: collection) {
+            if let target, let change = PHAssetCollectionChangeRequest(for: target) {
                 change.addAssets(placeholders as NSArray)
             }
         }
