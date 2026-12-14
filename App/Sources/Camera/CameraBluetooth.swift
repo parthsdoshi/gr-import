@@ -31,6 +31,19 @@ final class CameraBluetooth: NSObject, ObservableObject {
                 return "Bluetooth can only send \(max) bytes at once here; the look needs \(n)."
             }
         }
+
+        /// The link went away under the operation (or before it: its characteristics are gone).
+        var isLinkDrop: Bool {
+            switch self {
+            case .disconnected, .missing: return true
+            default: return false
+            }
+        }
+
+        var isTimeout: Bool {
+            if case .timeout = self { return true }
+            return false
+        }
     }
 
     struct Discovered: Identifiable, Equatable {
@@ -166,13 +179,37 @@ final class CameraBluetooth: NSObject, ObservableObject {
     /// credentials to join. Order follows GR WORLD's Import path: WLAN on first, then the
     /// Operation Mode check (power-on-grworld.md §7).
     func wakeAndEnableWiFi() async throws -> WLANCredentials {
+        // `link` only retries drops during connect and discovery. A waking camera can also drop
+        // the link during the reads and writes below; that is part of the wake, not a failure
+        // (power-on-grworld.md §3), so link again and start over.
+        var attempt = 0
+        while true {
+            do {
+                return try await wakeAndEnableWiFiOnce()
+            } catch let error as BLEError where attempt < 2 && error.isLinkDrop {
+                attempt += 1
+                try? await Task.sleep(nanoseconds: 300_000_000)
+            }
+        }
+    }
+
+    private func wakeAndEnableWiFiOnce() async throws -> WLANCredentials {
         try await connectPaired()
         let ssidData = try await read(UUIDs.wlanSSID)
         let passData = try await read(UUIDs.wlanPassphrase)
         let ssid = Self.string(ssidData)
         let pass = Self.string(passData)
         try await write(UUIDs.wlanOnOff, value: Data([0x01]))
-        if let mode = try? await read(UUIDs.operationMode), mode.first == 0x02 {
+        var mode: Data?
+        do {
+            mode = try await read(UUIDs.operationMode)
+        } catch {
+            // A drop here would silently skip the power-on below and leave an off camera off
+            // (its Wi-Fi never comes up); start over instead.
+            if Task.isCancelled { throw error }
+            if !isLinked { throw BLEError.disconnected }
+        }
+        if mode?.first == 0x02 {
             // 02 = bleStartup (camera off). 01 = playback wakes it without extending the lens.
             try? await write(UUIDs.operationMode, value: Data([0x01]))
         }
@@ -193,10 +230,11 @@ final class CameraBluetooth: NSObject, ObservableObject {
     // MARK: Custom slots
 
     func readSlot(_ slot: CustomSlot) async throws -> ImageControlLook {
-        try await connectPaired()
-        let nameData = try await read(CBUUID(string: slot.nameUUID))
-        let blob = try await read(CBUUID(string: slot.dataUUID))
-        return try ImageControlLook.decode(blob, name: ImageControlLook.decodeName(nameData))
+        try await withSlotLink {
+            let nameData = try await read(CBUUID(string: slot.nameUUID))
+            let blob = try await read(CBUUID(string: slot.dataUUID))
+            return try ImageControlLook.decode(blob, name: ImageControlLook.decodeName(nameData))
+        }
     }
 
     /// Writes a look into a Custom slot and reads it back to confirm the camera kept it.
@@ -205,22 +243,56 @@ final class CameraBluetooth: NSObject, ObservableObject {
     func writeSlot(_ slot: CustomSlot, look: ImageControlLook) async throws -> ImageControlLook {
         let blob = try look.encode()
         let name = try look.encodedName()
-        try await connectPaired()
-        let dataID = CBUUID(string: slot.dataUUID)
-        let nameID = CBUUID(string: slot.nameUUID)
-        // Read first: confirms the link is encrypted and keeps byte 1 as the camera wrote it.
-        let current = try await read(dataID)
-        var toWrite = look
-        if current.count > 1 { toWrite.reserved = current[1] }
-        let finalBlob = try current.count > 1 ? toWrite.encode() : blob
-        try await write(dataID, value: finalBlob)
-        try await write(nameID, value: name)
-        let back = try await read(dataID)
-        guard back.prefix(4 + 2 * toWrite.base.parameters.count) == finalBlob.prefix(4 + 2 * toWrite.base.parameters.count) else {
-            throw BLEError.failed("The camera didn't keep the new look. Is it in a menu? Close the menu and try again.")
+        return try await withSlotLink {
+            let dataID = CBUUID(string: slot.dataUUID)
+            let nameID = CBUUID(string: slot.nameUUID)
+            // Read first: confirms the link is encrypted and keeps byte 1 as the camera wrote it.
+            let current = try await read(dataID)
+            var toWrite = look
+            if current.count > 1 { toWrite.reserved = current[1] }
+            let finalBlob = try current.count > 1 ? toWrite.encode() : blob
+            try await write(dataID, value: finalBlob)
+            try await write(nameID, value: name)
+            let back = try await read(dataID)
+            // Compare what the look means (base + every parameter value), not raw bytes: the camera
+            // re-encodes the record on read, e.g. a GR IV Monochrome reports format version 2 for
+            // what we wrote as version 1 (image-control.md §6, "Which looks are the same").
+            let decoded = try? ImageControlLook.decode(back)
+            guard let stored = decoded, stored.base == toWrite.base,
+                  toWrite.base.parameters.allSatisfy({ stored.values[$0] == toWrite.value($0) }) else {
+                throw BLEError.failed("The camera didn't keep the new look. Is it in a menu? Close the menu and try again.")
+            }
+            let backName = ImageControlLook.decodeName((try? await read(nameID)) ?? name)
+            return try ImageControlLook.decode(back, name: backName)
         }
-        let backName = ImageControlLook.decodeName((try? await read(nameID)) ?? name)
-        return try ImageControlLook.decode(back, name: backName)
+    }
+
+    /// Links for a slot operation. The slots are served by the camera's main firmware, not the
+    /// Bluetooth-only state of a camera that is off, so an off camera is turned on first, into
+    /// playback (lens stays in); a camera that is on keeps its mode (image-control.md §6).
+    /// Returns true when it turned the camera on.
+    private func linkForSlots() async throws -> Bool {
+        try await connectPaired()
+        guard let mode = try? await read(UUIDs.operationMode), mode.first == 0x02 else { return false }
+        return (try? await write(UUIDs.operationMode, value: Data([0x01]))) != nil
+    }
+
+    /// Runs a slot operation, linking again and retrying while a camera that was just turned on
+    /// boots: its link can drop during the wake, and its main firmware needs a moment to answer
+    /// (until then a slot read or write can also fail with an ATT error). Other errors on a camera
+    /// that was already on are not retried: an encryption failure must not be repeated.
+    private func withSlotLink<T>(_ operation: () async throws -> T) async throws -> T {
+        var attempt = 0
+        var woke = false
+        while true {
+            do {
+                if try await linkForSlots() { woke = true }
+                return try await operation()
+            } catch let error as BLEError where attempt < 3 && (error.isLinkDrop || error.isTimeout || woke) {
+                attempt += 1
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
     }
 
     // MARK: Link plumbing
@@ -255,6 +327,7 @@ final class CameraBluetooth: NSObject, ObservableObject {
                 isLinked = true
                 return
             } catch {
+                if Task.isCancelled { throw error }
                 lastError = error
                 if attempt + 1 < attempts { try? await Task.sleep(nanoseconds: 300_000_000) }
             }
@@ -291,19 +364,28 @@ final class CameraBluetooth: NSObject, ObservableObject {
     }
 
     /// Bridges a callback-style operation to async with a timeout. Everything runs on the main
-    /// actor, so the one-shot flag needs no lock.
+    /// actor, so the one-shot flag needs no lock. Cancelling the calling task ends the wait at
+    /// once (pausing an import, or Disconnect, while a wake is still connecting).
     private func waitFor<T>(_ timeout: TimeInterval, _ label: String,
                             _ start: (@escaping (Result<T, Error>) -> Void) -> Void) async throws -> T {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
-            let once = OneShot()
-            let finish: (Result<T, Error>) -> Void = { result in
-                guard once.fire() else { return }
-                cont.resume(with: result)
+        let cancel = CancelBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
+                let once = OneShot()
+                let finish: (Result<T, Error>) -> Void = { result in
+                    guard once.fire() else { return }
+                    cont.resume(with: result)
+                }
+                cancel.action = { finish(.failure(CancellationError())) }
+                start(finish)
+                DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+                    finish(.failure(BLEError.timeout(label)))
+                }
             }
-            start(finish)
-            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
-                finish(.failure(BLEError.timeout(label)))
-            }
+        } onCancel: {
+            // Any thread: hop to main, where `finish` lives. That runs after the body above has
+            // set `action`, also when the task was cancelled before the wait began.
+            DispatchQueue.main.async { cancel.fire() }
         }
     }
 
@@ -332,7 +414,23 @@ final class CameraBluetooth: NSObject, ObservableObject {
         if ns.domain == CBErrorDomain, ns.code == CBError.peerRemovedPairingInformation.rawValue {
             return BLEError.failed("The camera forgot this iPhone. Forget the camera in iOS Bluetooth settings, then pair again.")
         }
+        // A waking camera drops its first link with a supervision timeout; callers retry on
+        // `.disconnected`, so report these drops as that rather than as an opaque failure.
+        if ns.domain == CBErrorDomain,
+           ns.code == CBError.connectionTimeout.rawValue || ns.code == CBError.peripheralDisconnected.rawValue {
+            return BLEError.disconnected
+        }
         return BLEError.failed(error.localizedDescription)
+    }
+}
+
+/// The cancel action of one `waitFor`; only touched on the main queue.
+private final class CancelBox: @unchecked Sendable {
+    var action: (() -> Void)?
+    func fire() {
+        let a = action
+        action = nil
+        a?()
     }
 }
 

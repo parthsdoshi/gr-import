@@ -176,14 +176,22 @@ public actor ImportEngine {
 
     /// One reconnect at a time; every worker that lost the camera waits on it.
     func reconnect() async -> Bool {
-        if let r = reconnecting { return await r.value }
+        if let r = reconnecting {
+            return await withTaskCancellationHandler { await r.value } onCancel: { r.cancel() }
+        }
         guard let link else {
             reconnectFailures += 1
             return false
         }
         let t = Task { await link.reconnect() }
         reconnecting = t
-        let ok = await t.value
+        // `t` is unstructured, so pausing (cancelling `run`) must be forwarded to it; otherwise a
+        // pause during a BLE wake + Wi-Fi join waits for the whole reconnect to time out.
+        let ok = await withTaskCancellationHandler {
+            await t.value
+        } onCancel: {
+            t.cancel()
+        }
         reconnecting = nil
         if ok { reconnectFailures = 0 } else { reconnectFailures += 1 }
         return ok

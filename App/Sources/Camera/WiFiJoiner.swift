@@ -35,6 +35,11 @@ enum WiFiJoiner {
                     switch NEHotspotConfigurationError(rawValue: ns.code) {
                     case .alreadyAssociated?: return
                     case .userDenied?: throw JoinError.denied
+                    case .applicationIsNotInForeground?:
+                        // iOS only applies configurations for an app on screen (an engine
+                        // reconnect in the background); retrying for a minute can't help. The
+                        // saved configuration (joinOnce = false) still lets iOS rejoin by itself.
+                        throw JoinError.failed(ns.localizedDescription)
                     default: break
                     }
                 }

@@ -51,7 +51,11 @@ struct RootView: View {
             guard phase == .active else { return }
             // Coming back: reconnect, which also resumes an unfinished import.
             if model.connection == .connected {
-                model.resumeImport()
+                if model.hasResumableWork {
+                    model.resumeImport()
+                } else {
+                    Task { await model.verifyConnection() }
+                }
             } else if !model.connection.isBusy && model.ble.isPaired {
                 model.connect()
             }
