@@ -251,6 +251,32 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(Set(r.sink.savedShotIDs).count, r.sink.saves.count, "no shot saved twice")
     }
 
+    /// Pausing (cancelling `run`) while the link is reconnecting must end the run promptly, not
+    /// wait for the link (a BLE wake + Wi-Fi join in the app) to give up on its own.
+    func testPauseDuringReconnectEndsPromptly() async throws {
+        let journal = try JournalStore(directory: tempDir("engine"))
+        let file = CameraFile(storage: .sd, dir: "100RICOH", name: "R0000001.JPG")
+        try journal.enqueue(ImportPlan(files: [PlannedFile(file: file, shotID: "sd/100RICOH/R0000001", reason: .jpeg)]))
+        let client = CameraClient(baseURL: URL(string: "http://127.0.0.1:9/v1")!)  // nothing listens
+        let link = SlowLink()
+        let events = EventLog()
+        let engine = ImportEngine(journal: journal, source: WiFiCameraSource(client: client), link: link,
+                                  sink: try FolderSink(), onEvent: { events.add($0) })
+        let run = Task { await engine.run(parallel: 2) }
+        var waited = 0
+        while !link.started && waited < 100 {
+            try await Task.sleep(nanoseconds: 50_000_000)
+            waited += 1
+        }
+        XCTAssertTrue(link.started, "the engine asked the link to reconnect")
+        let paused = Date()
+        run.cancel()
+        let summary = await run.value
+        XCTAssertLessThan(Date().timeIntervalSince(paused), 5, "pause waited for the reconnect to time out")
+        XCTAssertEqual(summary.remaining, 1, "the file stays queued for the next run")
+        XCTAssertTrue(journal.snapshot.hasResumableWork())
+    }
+
     func testDeleteAfterImportOnlyDeletesSavedFiles() async throws {
         var rules = ImportRules()
         rules.deleteAfterImport = true
@@ -285,6 +311,19 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(s.deleted, 0)
         XCTAssertTrue(events.sawDeleteUnsupported)
         XCTAssertFalse(r.journal.snapshot.pendingDeletes.isEmpty, "kept for a later USB delete")
+    }
+}
+
+/// A link that takes 60 s to give up unless its task is cancelled.
+final class SlowLink: CameraLink, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _started = false
+    var started: Bool { lock.lock(); defer { lock.unlock() }; return _started }
+
+    func reconnect() async -> Bool {
+        lock.lock(); _started = true; lock.unlock()
+        try? await Task.sleep(nanoseconds: 60_000_000_000)
+        return false
     }
 }
 

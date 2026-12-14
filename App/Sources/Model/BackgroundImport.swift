@@ -13,6 +13,8 @@ final class BackgroundImport {
     private var taskID: UIBackgroundTaskIdentifier = .invalid
     private var continued: AnyObject?
     private static var registered = false
+    /// Called when the system or the user's stop button ends the continued processing task.
+    var onExpire: (() -> Void)?
 
     static var identifier: String { (Bundle.main.bundleIdentifier ?? "grimport") + ".import" }
 
@@ -62,9 +64,14 @@ final class BackgroundImport {
                     return
                 }
                 task.expirationHandler = {
-                    // The system (or the user's stop button) ended it. The queue is journaled; it
-                    // resumes the next time the app is open and the camera is reachable.
+                    // The system (or the user's stop button) ended it. Pause the import: the app
+                    // gets no more background time, and Stop should stop. The queue is journaled;
+                    // it resumes the next time the app is open and the camera is reachable.
                     task.setTaskCompleted(success: false)
+                    Task { @MainActor in
+                        self?.continued = nil
+                        self?.onExpire?()
+                    }
                 }
                 Task { @MainActor in self?.continued = task }
             }

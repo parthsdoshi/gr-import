@@ -89,6 +89,7 @@ final class AppModel: ObservableObject {
     private var connectTask: Task<Void, Never>?
     private var joinedSSID: String?
     private var infoCacheDirty = 0
+    private var isStartingImport = false
 
     init() {
         let dir = Store.directory.appendingPathComponent("journal", isDirectory: true)
@@ -109,6 +110,7 @@ final class AppModel: ObservableObject {
         library = Store.load([ImageControlLook].self, "looks.json") ?? []
         infos = Store.load([String: PhotoInfo].self, "info-cache.json") ?? [:]
         applySaverOptions()
+        background.onExpire = { [weak self] in self?.pause() }
     }
 
     // MARK: Derived data
@@ -283,8 +285,11 @@ final class AppModel: ObservableObject {
         } else {
             connection = .joining
         }
+        // Cancelled by `disconnect()`, which already set the state: no error, no "offline".
+        guard !Task.isCancelled else { return }
         let ok = await waitForCamera(timeout: ble.isPaired ? 45 : 6)
         guard ok else {
+            guard !Task.isCancelled else { return }
             connection = .offline(ble.isPaired ? "Camera not reachable" : "Pair the camera, or join its Wi-Fi")
             if let wakeError { errorMessage = wakeError }
             return
@@ -305,9 +310,17 @@ final class AppModel: ObservableObject {
 
     private func didConnect() async {
         connection = .listing
-        let p = try? await client.props()
+        // A camera that has just woken can answer ping before props. Without props the listing
+        // has no storage names (different file ids, so the ledger wouldn't match), and the identity
+        // must not fall back to another key: switching ids starts a fresh session, dropping the
+        // saved queue and moving the imported-files ledger away.
+        var p = try? await client.props()
+        for _ in 0..<3 where p == nil && !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            p = try? await client.props()
+        }
         props = p
-        if let id = p?.serialNo ?? p?.ssid ?? joinedSSID {
+        if let id = p?.serialNo ?? p?.ssid {
             let before = journal.snapshot.cameraID
             try? journal.switchCamera(to: id)
             if before != nil && before != id {
@@ -315,6 +328,7 @@ final class AppModel: ObservableObject {
                 await previews.clear()
             }
             refreshSession()
+            removeOrphanedJournalFiles()
         }
         await refreshListing()
         connection = .connected
@@ -337,7 +351,21 @@ final class AppModel: ObservableObject {
             startInfoLoop()
         } catch {
             errorMessage = "Couldn't read the camera's files: \(error)"
+            // The camera went to sleep since we connected: say so, so Connect is offered again.
+            if connection == .connected, !isImporting, !(await client.ping()) {
+                connection = .offline("Camera not reachable")
+            }
         }
+    }
+
+    /// Back in the app with the camera still marked connected: it may have gone to sleep (or the
+    /// phone left its Wi-Fi) meanwhile, and `connect()` refuses while we claim to be connected.
+    func verifyConnection() async {
+        guard connection == .connected, !isImporting else { return }
+        if await client.ping() { return }
+        guard connection == .connected, !isImporting else { return }
+        connection = .offline("Camera not reachable")
+        if ble.isPaired { connect() }
     }
 
     /// Called by the import engine when it lost the camera mid-import.
@@ -345,13 +373,19 @@ final class AppModel: ObservableObject {
         isReconnecting = true
         defer { isReconnecting = false }
         if await client.ping() { return true }
-        if ble.isPaired, let creds = try? await ble.wakeAndEnableWiFi() {
+        // Cancelled = the import was paused: stop instead of waking the camera.
+        if ble.isPaired, !Task.isCancelled, let creds = try? await ble.wakeAndEnableWiFi() {
+            joinedSSID = creds.ssid
             try? await WiFiJoiner.join(ssid: creds.ssid, passphrase: creds.passphrase)
         }
+        guard !Task.isCancelled else { return false }
         return await waitForCamera(timeout: 60)
     }
 
     func disconnect() {
+        // A running import would otherwise lose the camera and wake it straight back up over
+        // Bluetooth (the engine's reconnect). The queue stays journaled for a later resume.
+        pause()
         connectTask?.cancel()
         connectTask = nil
         infoTask?.cancel()
@@ -401,7 +435,10 @@ final class AppModel: ObservableObject {
     func analyze(_ shot: Shot) async {
         guard let jpeg = shot.jpeg else { return }
         let data = try? await previews.data(for: jpeg, size: .view)
-        let histogram: Histogram? = data.flatMap { ImageTools.histogram($0) }
+        // JPEG decode + pixel pass: keep it off the main actor (the info loop runs this per shot).
+        let histogram: Histogram? = await Task.detached(priority: .utility) {
+            data.flatMap { ImageTools.histogram($0) }
+        }.value
         if infos[shot.id] == nil { await loadInfo(shot) }
         let info = infos[shot.id]
         guard histogram != nil || info != nil else { return }
@@ -450,7 +487,12 @@ final class AppModel: ObservableObject {
     // MARK: Importing
 
     func startImport() async {
-        guard !isImporting, connection == .connected else { return }
+        // `isImporting` only turns true in `runEngine`, after the awaits below (exposure checks,
+        // the Photos prompt). Without this flag a second tap, or import-on-connect, gets through
+        // too and two engines download and save the same files.
+        guard !isImporting, !isStartingImport, connection == .connected else { return }
+        isStartingImport = true
+        defer { isStartingImport = false }
         var plan = makePlan()
         if !plan.needsAnalysis.isEmpty {
             for id in plan.needsAnalysis {
@@ -463,6 +505,7 @@ final class AppModel: ObservableObject {
             errorMessage = PhotoSaver.SaveError.notAllowed.errorDescription
             return
         }
+        guard !isImporting, connection == .connected else { return }
         do {
             try journal.enqueue(plan)
         } catch {
@@ -470,12 +513,13 @@ final class AppModel: ObservableObject {
             return
         }
         refreshSession()
+        removeOrphanedJournalFiles()
         runEngine()
     }
 
     /// Continues the queue saved in the journal (after a crash, or the camera sleeping).
     func resumeImport() {
-        guard !isImporting, hasResumableWork else { return }
+        guard !isImporting, !isStartingImport, hasResumableWork else { return }
         runEngine()
     }
 
@@ -521,6 +565,7 @@ final class AppModel: ObservableObject {
     }
 
     private func finishedImport(_ summary: ImportEngine.Summary) {
+        let paused = isPausing
         isImporting = false
         isPausing = false
         isReconnecting = false
@@ -531,11 +576,40 @@ final class AppModel: ObservableObject {
             try? journal.clearFinished()
             refreshSession()
         }
+        removeOrphanedJournalFiles()
+        if !paused && summary.remaining > 0 {
+            // The engine gave up reconnecting. Don't keep claiming "Connected": that blocks
+            // `connect()` (Connect button, coming back to the app), which is what resumes later.
+            Task {
+                if !(await client.ping()) && !isImporting && connection == .connected {
+                    connection = .offline("Camera not reachable")
+                }
+            }
+        }
         if settings.notifyCardFullyImported, cardStatus.isFullyImported() {
             Self.notifyCardDone(cameraName, storage: storage)
         }
         if settings.wifiOffWhenDone && summary.remaining == 0 {
             disconnect()
+        }
+    }
+
+    /// Deletes part and done files that no queue item refers to any more (a new plan replaced the
+    /// queue, failed files were skipped, another camera started a fresh session). Nothing else
+    /// removes them, and a half-fetched DNG is tens of MB in Application Support. Only while no
+    /// engine runs, since the engine creates these files.
+    private func removeOrphanedJournalFiles() {
+        guard !isImporting else { return }
+        var keep = Set<String>()
+        for q in journal.snapshot.queue {
+            keep.insert(journal.partURL(for: q.planned.file).lastPathComponent)
+            keep.insert(journal.completedURL(for: q.planned.file).lastPathComponent)
+        }
+        let fm = FileManager.default
+        for dir in [journal.partsDirectory, journal.completedDirectory] {
+            for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where !keep.contains(name) {
+                try? fm.removeItem(at: dir.appendingPathComponent(name))
+            }
         }
     }
 
