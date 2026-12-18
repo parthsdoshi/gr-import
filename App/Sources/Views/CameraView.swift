@@ -22,6 +22,7 @@ struct CameraView: View {
                         if model.storages.count > 1 { storagePicker }
                         if !model.shots.isEmpty {
                             filterChips
+                            libraryNote
                             cardBanner
                             ForEach(model.sections) { section in
                                 sectionView(section)
@@ -79,6 +80,43 @@ struct CameraView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// Camera-roll matching: a prompt when Photos access is too narrow to find shots imported by
+    /// other apps, otherwise how many were found.
+    @ViewBuilder private var libraryNote: some View {
+        let access = model.libraryAccess
+        if model.settings.matchLibrary && (access == .limited || access == .denied) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "photo.on.rectangle.angled").foregroundStyle(Theme.accent)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Can't check Photos for these shots").font(.system(size: 15, weight: .semibold))
+                        Text(access == .limited
+                             ? "GR Import can only see the photos you picked, so shots you already imported with GR WORLD or another app show as new. Allow full access to skip them."
+                             : "GR Import can't read your photo library, so shots you already imported with GR WORLD or another app show as new. Allow full access to skip them.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.text2)
+                    }
+                }
+                HStack(spacing: 10) {
+                    Button("Allow full access") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("Don't check") { model.settings.matchLibrary = false }
+                        .buttonStyle(.bordered)
+                }
+                .font(.system(size: 14, weight: .semibold))
+            }
+            .card()
+        } else if model.settings.matchLibrary && model.inPhotosCount > 0 {
+            let n = model.inPhotosCount
+            Label("\(n) \(n == 1 ? "shot is" : "shots are") already in Photos (from another app), so \(n == 1 ? "it's" : "they're") skipped. See them under Imported.",
+                  systemImage: "photo.on.rectangle")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.text2)
         }
     }
 
@@ -187,10 +225,17 @@ struct ShotCell: View, Equatable {
             .overlay(alignment: .topTrailing) { badge.padding(5) }
             .overlay(alignment: .bottomTrailing) {
                 if state.imported {
-                    Image(systemName: state.inLibrary ? "photo.circle.fill" : "checkmark.circle.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Color.white.opacity(0.9), Theme.bg)
-                        .padding(5)
+                    // Where it already is: imported by this app, or found in Photos (another app).
+                    HStack(spacing: 2) {
+                        Image(systemName: state.inLibrary ? "photo.on.rectangle" : "checkmark")
+                        if !state.selecting { Text(state.inLibrary ? "In Photos" : "Imported") }
+                    }
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 2)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.65)))
+                    .padding(5)
                 }
             }
             .overlay(alignment: .bottomLeading) {

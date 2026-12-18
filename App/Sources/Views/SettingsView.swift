@@ -95,7 +95,7 @@ struct SettingsView: View {
                 rowText("Tell me when the card is fully imported", detail: "Then it's safe to format it on the camera")
             }
             Toggle(isOn: $model.settings.matchLibrary) {
-                rowText("Skip shots already in Photos", detail: "Shots imported before, by GR WORLD or another app, count as imported")
+                rowText("Skip shots already in Photos", detail: "Shots imported before by GR WORLD or another app count as imported, matched by file name or capture time. Needs full Photos access.")
             }
             Toggle(isOn: $model.settings.wifiOffWhenDone) {
                 rowText("Turn the camera's Wi-Fi off when done", detail: "Saves its battery")
