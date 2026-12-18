@@ -14,6 +14,7 @@ A native iPhone app for importing photos from a Ricoh GR IV, built to be faster 
   - **Always** is on.
 
   The thresholds are adjustable. A badge on each thumbnail says why its RAW is coming (☀ over, ☾ under, ● picked), and you can override any shot either way.
+- **Auto-fix bad shots.** When an over- or under-exposed shot comes with its DNG, the app develops the DNG on the phone (Core Image RAW: exposure, highlight recovery, shadow lift, white balance, noise reduction, auto-enhance) and lists it under **Auto-fixed** with a before/after divider and sliders. Accept or revert each, then **Save N as HEIC** (or JPEG). By default a fix is saved as an edit of the photo, so Revert in Photos brings the camera JPEG back; it can add a new photo instead.
 - **JPG + DNG as one photo.** Both files of a shot are saved together, like an SD card import in Photos (the DNG as the RAW alternate). This can be switched off.
 - **Survives interruptions.** The selection, the RAW picks, the queue and each file's progress are journaled to disk on every change. If the camera sleeps, the app wakes it over Bluetooth, rejoins and carries on. If the app is killed, the queue resumes on the next launch. On iOS 26 and later, an import keeps running in the background, with a system progress bar.
 - **Card fully imported.** When everything on the SD card (or internal memory) is in Photos, the app says so, and can send a notification, so you know it's safe to format the card on the camera.

@@ -23,6 +23,10 @@ struct AppSettings: Codable, Equatable {
     var wifiOffWhenDone = false
     /// Count shots already in the photo library (imported by another app) as imported.
     var matchLibrary = true
+    /// Develop the DNG of over- or under-exposed shots on the phone and list them for review.
+    var autoFix = true
+    /// How accepted fixes are saved: HEIC or JPEG, as an edit of the photo or a new one.
+    var fixOutput = FixOutput()
 
     init() {
         rules.rawPolicy = .exposureOrMarked
@@ -43,6 +47,8 @@ struct AppSettings: Codable, Equatable {
         notifyCardFullyImported = (try? c.decode(Bool.self, forKey: .notifyCardFullyImported)) ?? notifyCardFullyImported
         wifiOffWhenDone = (try? c.decode(Bool.self, forKey: .wifiOffWhenDone)) ?? wifiOffWhenDone
         matchLibrary = (try? c.decode(Bool.self, forKey: .matchLibrary)) ?? matchLibrary
+        autoFix = (try? c.decode(Bool.self, forKey: .autoFix)) ?? autoFix
+        fixOutput = (try? c.decode(FixOutput.self, forKey: .fixOutput)) ?? fixOutput
     }
 
     /// The rules handed to GRKit's planner. Manual picks always count; the exposure rule is

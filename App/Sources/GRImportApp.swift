@@ -35,6 +35,10 @@ struct RootView: View {
                 .environmentObject(model)
                 .presentationDetents([.large])
         }
+        .sheet(isPresented: $model.showFixes) {
+            AutoFixView(fixes: model.fixes)
+                .environmentObject(model)
+        }
         .alert("Something went wrong", isPresented: Binding(
             get: { model.errorMessage != nil && !model.showImporting },
             set: { if !$0 { model.errorMessage = nil } }

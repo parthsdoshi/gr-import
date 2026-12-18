@@ -27,6 +27,7 @@ struct CameraView: View {
                 Theme.bg.ignoresSafeArea()
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
+                        FixBanner(fixes: model.fixes) { model.showFixes = true }
                         if model.connection != .connected || model.shots.isEmpty {
                             ConnectionCard(showPairing: $showPairing)
                         }
