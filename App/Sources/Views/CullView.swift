@@ -87,6 +87,11 @@ struct CullView: View {
         withAnimation(.easeOut(duration: 0.25)) { showSummary = false }
     }
 
+    /// The top bar's Import button: the end card, without having to reach the last photo.
+    private func showImport() {
+        withAnimation(.easeOut(duration: 0.25)) { showSummary = true }
+    }
+
     private func close() {
         if likedCount > 0 {
             withAnimation(.easeOut(duration: 0.25)) { showSummary = true }
@@ -105,24 +110,45 @@ struct CullView: View {
                     .frame(width: 36, height: 36)
                     .background(Circle().fill(Color.black.opacity(0.45)))
             }
-            .accessibilityLabel("Close")
+            .accessibilityLabel(likedCount > 0 ? "Close. Your likes are kept" : "Close")
             Spacer()
             VStack(spacing: 2) {
                 Text(shot.previewFile?.name ?? shot.stem).font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1).minimumScaleFactor(0.7)
                 Text("\(state.index + 1) of \(shots.count) · \(source)")
                     .font(Theme.mono(12))
                     .foregroundStyle(Theme.text2)
+                    .lineLimit(1).minimumScaleFactor(0.7)
             }
             Spacer()
-            HStack(spacing: 5) {
-                Image(systemName: "heart.fill").foregroundStyle(likedCount > 0 ? Color(hex: 0x140700) : Theme.accent)
-                Text("\(likedCount)").font(Theme.mono(14, .semibold))
+            if likedCount > 0 {
+                // Always there once something is liked: opens the end card (Import N liked).
+                Button(action: showImport) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "heart.fill")
+                        Text("Import \(likedCount) liked")
+                            .font(.system(size: 14, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(Color(hex: 0x140700))
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(Capsule().fill(Theme.accent))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .accessibilityLabel("Import \(likedCount) liked")
+            } else {
+                HStack(spacing: 5) {
+                    Image(systemName: "heart.fill").foregroundStyle(Theme.accent)
+                    Text("0").font(Theme.mono(14, .semibold))
+                }
+                .foregroundStyle(Theme.text)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(Color.black.opacity(0.45)))
+                .accessibilityLabel("0 liked")
             }
-            .foregroundStyle(likedCount > 0 ? Color(hex: 0x140700) : Theme.text)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
-            .background(Capsule().fill(likedCount > 0 ? Theme.accent : Color.black.opacity(0.45)))
-            .accessibilityLabel("\(likedCount) liked")
         }
         .foregroundStyle(Theme.text)
         .padding(.horizontal, 14)
@@ -164,9 +190,10 @@ struct CullView: View {
             }
             .padding(.horizontal, 16)
             strip
-            // Skip on the left, Like on the right (thumb-side), a small Back (undo) between.
+            // Skip on the left (an arrow, not an X: it only moves on, it never drops likes),
+            // Like on the right (thumb-side), a small Back (undo) between.
             HStack(alignment: .top) {
-                RoundAction(symbol: "xmark", caption: "Skip", size: 76, fill: Theme.surface2, glass: true) { decide(.skipped) }
+                RoundAction(symbol: "arrow.right", caption: "Skip", size: 76, fill: Theme.surface2, glass: true) { decide(.skipped) }
                 Spacer()
                 RoundAction(symbol: "arrow.uturn.backward", caption: "Back", size: 48, glass: true) { back() }
                     .disabled(!deck.canGoBack)
