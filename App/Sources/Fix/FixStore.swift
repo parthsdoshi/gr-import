@@ -14,7 +14,7 @@ final class FixStore: ObservableObject {
 
     private let saver: PhotoSaver
 
-    static var directory: URL {
+    nonisolated static var directory: URL {
         let dir = Store.directory.appendingPathComponent("fixes", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
@@ -246,6 +246,6 @@ private extension UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let r = UIGraphicsImageRenderer(size: size, format: format)
-        return r.image { _ in draw(in: CGRect(origin: .zero, size: size)) }.cgImage
+        return r.image { _ in self.draw(in: CGRect(origin: .zero, size: self.size)) }.cgImage
     }
 }

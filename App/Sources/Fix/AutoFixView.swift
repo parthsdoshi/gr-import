@@ -208,9 +208,8 @@ struct FixRow: View {
                 Text(s.label(recipe[s])).font(Theme.mono(12)).foregroundStyle(Theme.text2)
             }
             Slider(value: Binding(get: { recipe[s] }, set: { recipe[s] = $0 }),
-                   in: s.range, step: s == .exposure ? 0.1 : 0.05) { editing in
-                if !editing { commit() }
-            }
+                   in: s.range, step: s == .exposure ? 0.1 : 0.05,
+                   onEditingChanged: { editing in if !editing { commit() } })
             .tint(Theme.accent)
         }
     }
