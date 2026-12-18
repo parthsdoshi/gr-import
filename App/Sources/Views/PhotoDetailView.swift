@@ -81,7 +81,7 @@ struct PhotoDetailView: View {
         guard let r else { return "Reading the preview from the camera…" }
         var parts: [String] = []
         if let h = r.highlightClip {
-            parts.append(String(format: "%.1f%% clipped white (limit %.0f%%)", h * 100,
+            parts.append(String(format: "%.1f%% blown white (limit %.0f%%)", h * 100,
                                 model.settings.rules.thresholds.highlightClipFraction * 100))
         }
         if let s = r.shadowClip {
@@ -106,6 +106,17 @@ struct PhotoDetailView: View {
                 .disabled(imported)
                 .padding(.horizontal, 14).padding(.vertical, 11)
                 Divider().overlay(Theme.line)
+                if let c = model.rawChoice(shot), c.byYou {
+                    Button { model.resetRAW(shot) } label: {
+                        HStack {
+                            Label("Let the app decide", systemImage: "arrow.uturn.backward")
+                            Spacer()
+                        }
+                    }
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 14).padding(.vertical, 11)
+                    Divider().overlay(Theme.line)
+                }
             }
             Toggle(isOn: Binding(get: { !model.isExcluded(shot) }, set: { model.setExcluded(shot, excluded: !$0) })) {
                 Text("Import this shot")
@@ -126,8 +137,8 @@ struct PhotoDetailView: View {
 
     private func rawSubtitle(_ shot: Shot, imported: Bool) -> String {
         if imported { return "DNG already in Photos" }
-        if let b = model.rawBadge(shot) { return "DNG · " + RawBadgeStyle.reason(b) }
-        return "DNG stays on the camera"
+        guard let c = model.rawChoice(shot) else { return "DNG stays on the camera" }
+        return (c.on ? "DNG comes along · " : "DNG stays on the camera · ") + RawBadgeStyle.explain(c)
     }
 }
 

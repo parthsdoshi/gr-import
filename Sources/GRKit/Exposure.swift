@@ -53,29 +53,61 @@ public struct Histogram: Codable, Hashable, Sendable {
     }
 }
 
-/// Thresholds deciding when a shot counts as over- or under-exposed.
-/// Defaults are deliberately conservative: a few blown specular highlights or a
-/// black sky in a night street shot shouldn't pull a RAW on their own.
+/// When a shot counts as over- or under-exposed. Every knob of the auto-RAW rule is here.
+///
+/// Over-exposed means real clipping over a meaningful area: at least `highlightClipFraction` of
+/// the picture blown to (nearly) pure white, such as a patch of blown sky or a big window. A few
+/// street lights or reflections don't count, and neither does a picture that's just bright (snow,
+/// a white wall, a high-key look) or shot with plus exposure compensation: none of those lose
+/// highlight detail, and plus compensation is usually you brightening a backlit subject on purpose.
+///
+/// Under-exposed: at least `shadowClipFraction` of the picture crushed to black, a very dark
+/// picture overall (`darkMean`), or minus compensation of `compensationEV` or more.
 public struct ExposureThresholds: Codable, Hashable, Sendable {
-    /// Luma level counted as clipped highlight (0–255).
-    public var highlightLevel: Int = 250
-    /// Over-exposed when at least this fraction of pixels is clipped highlight.
-    public var highlightClipFraction: Double = 0.04
+    /// Version 2 (December 2026) made over-exposure stricter. Settings saved under version 1 get
+    /// the new highlight limits; the shadow and compensation ones carry over.
+    public static let currentVersion = 2
+    public var version = ExposureThresholds.currentVersion
+    /// Luma level counted as blown highlight (0–255). 252 is white with no detail left.
+    public var highlightLevel: Int = 252
+    /// Over-exposed when at least this fraction of pixels is blown highlight.
+    public var highlightClipFraction: Double = 0.08
     /// Luma level counted as crushed shadow (0–255).
     public var shadowLevel: Int = 6
     /// Under-exposed when at least this fraction of pixels is crushed shadow.
     public var shadowClipFraction: Double = 0.10
-    /// Over-exposed when mean luma is at or above this.
-    public var brightMean: Double = 185
     /// Under-exposed when mean luma is at or below this.
     public var darkMean: Double = 45
-    /// Also flag shots taken with |exposure compensation| ≥ this many EV
-    /// (you dialled it in because the scene was hard). `nil` disables.
+    /// Under-exposed when shot with exposure compensation of −this EV or lower (you dialled it
+    /// down because the scene was hard). `nil` disables. Plus compensation never counts.
     public var compensationEV: Double? = 1.7
 
     public init() {}
 
     public static let `default` = ExposureThresholds()
+
+    enum CodingKeys: String, CodingKey {
+        case version, highlightLevel, highlightClipFraction, shadowLevel, shadowClipFraction, darkMean, compensationEV
+    }
+
+    /// Tolerates settings saved before a field existed, and moves version-1 settings to the
+    /// stricter over-exposure limits.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = ExposureThresholds()
+        let saved = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        shadowLevel = try c.decodeIfPresent(Int.self, forKey: .shadowLevel) ?? d.shadowLevel
+        shadowClipFraction = try c.decodeIfPresent(Double.self, forKey: .shadowClipFraction) ?? d.shadowClipFraction
+        darkMean = try c.decodeIfPresent(Double.self, forKey: .darkMean) ?? d.darkMean
+        // Absent means you switched it off: an Optional left nil isn't written.
+        compensationEV = try c.decodeIfPresent(Double.self, forKey: .compensationEV)
+        if saved >= 2 {
+            highlightLevel = try c.decodeIfPresent(Int.self, forKey: .highlightLevel) ?? d.highlightLevel
+            highlightClipFraction = try c.decodeIfPresent(Double.self, forKey: .highlightClipFraction)
+                ?? d.highlightClipFraction
+        }
+        version = ExposureThresholds.currentVersion
+    }
 }
 
 public enum ExposureVerdict: String, Codable, Hashable, Sendable {
@@ -92,9 +124,16 @@ public struct ExposureReport: Codable, Hashable, Sendable {
     public var compensation: Double?
     /// Human-readable reasons, shown in the shot's detail view.
     public var reasons: [String]
+    /// The `ExposureAnalyzer.ruleVersion` this verdict came from (nil: before versions). The app
+    /// re-checks shots judged under an older rule.
+    public var rule: Int? = nil
 }
 
 public enum ExposureAnalyzer {
+    /// Bumped when the rule itself changes. 2: over-exposure needs real clipping; plus
+    /// compensation and a bright picture no longer count.
+    public static let ruleVersion = 2
+
     /// Combines the histogram (if we have one) with EXIF exposure compensation.
     public static func analyze(histogram: Histogram?, info: PhotoInfo?,
                                thresholds t: ExposureThresholds = .default) -> ExposureReport {
@@ -106,11 +145,7 @@ public enum ExposureAnalyzer {
             mean = m; hi = hc; lo = sc
             if hc >= t.highlightClipFraction {
                 over = true
-                reasons.append(String(format: "%.1f%% of pixels clipped white", hc * 100))
-            }
-            if m >= t.brightMean {
-                over = true
-                reasons.append(String(format: "bright overall (mean %.0f)", m))
+                reasons.append(String(format: "%.1f%% of the picture blown to white", hc * 100))
             }
             if sc >= t.shadowClipFraction {
                 under = true
@@ -122,9 +157,10 @@ public enum ExposureAnalyzer {
             }
         }
         let comp = info?.exposureCompensation
-        if let limit = t.compensationEV, let c = comp, abs(c) >= limit {
+        // Minus compensation only: plus is you brightening a backlit subject, not a lost highlight.
+        if let limit = t.compensationEV, let c = comp, c <= -limit {
             reasons.append(String(format: "exposure compensation %+.1f EV", c))
-            if c > 0 { over = true } else { under = true }
+            under = true
         }
         let verdict: ExposureVerdict
         if histogram == nil && comp == nil {
@@ -141,6 +177,6 @@ public enum ExposureAnalyzer {
             verdict = .ok
         }
         return ExposureReport(verdict: verdict, mean: mean, highlightClip: hi, shadowClip: lo,
-                              compensation: comp, reasons: reasons)
+                              compensation: comp, reasons: reasons, rule: ruleVersion)
     }
 }

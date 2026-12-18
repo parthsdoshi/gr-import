@@ -179,20 +179,21 @@ final class EngineTests: XCTestCase {
 
     func testImportsWithRulesAndPairsRAW() async throws {
         let r = try await rig(photos: 4)
-        // Mock xv by shot: R101 +2.0 (over), R102 -2.0 (under), R103 +0.3, R104 -0.7.
+        // Mock xv by shot: R101 +2.0, R102 -2.0 (under), R103 +0.3, R104 -0.7.
+        // Plus compensation alone doesn't bring the RAW (no histogram here, so no clipping seen).
         let names = r.journal.snapshot.queue.map(\.planned.file.name)
-        XCTAssertEqual(Set(names), ["R0000101.JPG", "R0000101.DNG", "R0000102.JPG", "R0000102.DNG",
+        XCTAssertEqual(Set(names), ["R0000101.JPG", "R0000102.JPG", "R0000102.DNG",
                                     "R0000103.JPG", "R0000104.JPG"])
         let engine = ImportEngine(journal: r.journal, source: WiFiCameraSource(client: r.client),
                                   link: PingLink(client: r.client, timeout: 5), sink: r.sink)
         let summary = await engine.run(parallel: 2)
-        XCTAssertEqual(summary.saved, 6)
+        XCTAssertEqual(summary.saved, 5)
         XCTAssertEqual(summary.remaining, 0)
         XCTAssertEqual(r.sink.saves.count, 4, "one Photos asset per shot")
-        let pair = r.sink.saves.first { $0.shotID.hasSuffix("R0000101") }
+        let pair = r.sink.saves.first { $0.shotID.hasSuffix("R0000102") }
         XCTAssertNotNil(pair?.jpeg)
         XCTAssertNotNil(pair?.raw, "JPEG + DNG saved together")
-        XCTAssertEqual(r.journal.snapshot.imported.count, 6)
+        XCTAssertEqual(r.journal.snapshot.imported.count, 5)
         let stats = try r.cam.stats()
         XCTAssertLessThanOrEqual(stats["max_active"] as? Int ?? 99, 2, "never more parallel downloads than asked")
         // Nothing left behind locally.

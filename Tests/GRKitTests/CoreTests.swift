@@ -101,6 +101,50 @@ final class ExposureTests: XCTestCase {
         XCTAssertEqual(ExposureAnalyzer.analyze(histogram: nil, info: PhotoInfo(xv: "-2.0"), thresholds: t).verdict, .ok)
     }
 
+    func testSmallClippedAreaIsNotOver() {
+        // 6% blown (street lights, reflections, a bit of sky) stays JPEG-only; 8% is the limit.
+        XCTAssertEqual(ExposureAnalyzer.analyze(histogram: hist(level: 255, fraction: 0.06, rest: 140), info: nil).verdict, .ok)
+        XCTAssertEqual(ExposureAnalyzer.analyze(histogram: hist(level: 253, fraction: 0.09, rest: 140), info: nil).verdict, .over)
+        // Near-white but not blown (250) doesn't count.
+        XCTAssertEqual(ExposureAnalyzer.analyze(histogram: hist(level: 250, fraction: 0.3, rest: 140), info: nil).verdict, .ok)
+    }
+
+    func testBrightPictureIsNotOver() {
+        // Snow or a white wall: bright overall, nothing blown.
+        let r = ExposureAnalyzer.analyze(histogram: hist(level: 235, fraction: 0.7, rest: 200), info: nil)
+        XCTAssertEqual(r.verdict, .ok)
+        XCTAssertEqual(r.rule, ExposureAnalyzer.ruleVersion)
+    }
+
+    func testPlusCompensationDoesNotFlag() {
+        XCTAssertEqual(ExposureAnalyzer.analyze(histogram: nil, info: PhotoInfo(xv: "+2.0")).verdict, .ok)
+        XCTAssertEqual(ExposureAnalyzer.analyze(histogram: hist(level: 255, fraction: 0.02, rest: 170),
+                                                info: PhotoInfo(xv: "+2.0")).verdict, .ok)
+        XCTAssertEqual(ExposureAnalyzer.analyze(histogram: nil, info: PhotoInfo(xv: "-1.7")).verdict, .under)
+    }
+
+    func testVersion1ThresholdsMoveToStricterHighlights() throws {
+        let v1 = #"{"highlightLevel":250,"highlightClipFraction":0.04,"shadowLevel":8,"shadowClipFraction":0.12,"brightMean":185,"darkMean":45,"compensationEV":1.7}"#
+        let t = try JSONDecoder().decode(ExposureThresholds.self, from: Data(v1.utf8))
+        XCTAssertEqual(t.highlightLevel, 252)
+        XCTAssertEqual(t.highlightClipFraction, 0.08)
+        XCTAssertEqual(t.shadowLevel, 8, "your shadow settings carry over")
+        XCTAssertEqual(t.shadowClipFraction, 0.12)
+        XCTAssertEqual(t.compensationEV, 1.7)
+        XCTAssertEqual(t.version, ExposureThresholds.currentVersion)
+        // Compensation switched off (nil isn't written) stays off.
+        let off = #"{"highlightLevel":250,"highlightClipFraction":0.04,"shadowLevel":6,"shadowClipFraction":0.1,"darkMean":45}"#
+        XCTAssertNil(try JSONDecoder().decode(ExposureThresholds.self, from: Data(off.utf8)).compensationEV)
+        // Version 2 settings you tuned are kept as they are.
+        var mine = ExposureThresholds()
+        mine.highlightClipFraction = 0.15
+        let back = try JSONDecoder().decode(ExposureThresholds.self, from: JSONEncoder().encode(mine))
+        XCTAssertEqual(back, mine)
+        // Whole settings files with old thresholds still decode.
+        let rules = #"{"jpegPolicy":"allNew","rawPolicy":"exposureOrMarked","thresholds":"# + v1 + #","includeMovies":false,"rawWhenNoJPEG":true,"deleteAfterImport":false,"deleteSkippedRAW":false,"confirmBeforeDelete":true,"albumPerDay":true,"albumName":"GR IV","geotagFromPhone":true,"parallelDownloads":3}"#
+        XCTAssertEqual(try JSONDecoder().decode(ImportRules.self, from: Data(rules.utf8)).thresholds.highlightClipFraction, 0.08)
+    }
+
     func testUnknownWithoutData() {
         XCTAssertEqual(ExposureAnalyzer.analyze(histogram: nil, info: nil).verdict, .unknown)
     }
