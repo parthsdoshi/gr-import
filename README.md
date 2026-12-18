@@ -59,6 +59,8 @@ One-time setup:
    | `ASC_KEY_P8` | the whole contents of the key's `.p8` file |
 3. Run the workflow. When App Store Connect has processed the build, add yourself under TestFlight > Internal Testing.
 
+**SDK deadline:** builds 2 and 3 (December 2026) got Apple's warning ITMS-90725: they were built with the iOS 26.5 SDK, and uploads after April 2027 must use the iOS 27 SDK. The workflows pick the newest released Xcode on the runner, so once GitHub's `macos-26` image has Xcode 27 (or the `MAC_RUNNER` variable points at a runner that does), nothing else needs to change. Check this before April 2027.
+
 The app uses the **Hotspot Configuration** capability, which lets it join the camera's Wi-Fi. Automatic signing turns it on for the App ID. If the archive step complains, tick it by hand: developer.apple.com > Identifiers > the app > Hotspot.
 
 ## Credits
