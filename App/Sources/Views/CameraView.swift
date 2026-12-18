@@ -183,12 +183,33 @@ struct CameraView: View {
             excluded: model.isExcluded(shot),
             badge: model.rawBadge(shot)
         )
-        if model.selecting {
-            Button { model.toggleSelected(shot) } label: { ShotCell(state: state, store: model.previews).equatable() }
-                .buttonStyle(.plain)
-        } else {
-            Button { openViewer(shot) } label: { ShotCell(state: state, store: model.previews).equatable() }
-                .buttonStyle(.plain)
+        Button {
+            if model.selecting { model.toggleSelected(shot) } else { openViewer(shot) }
+        } label: {
+            ShotCell(state: state, store: model.previews).equatable()
+        }
+        .buttonStyle(.plain)
+        // Long press pops the photo out, as in Photos. Handy while selecting, where a tap selects.
+        .contextMenu {
+            Button { openViewer(shot) } label: { Label("Open", systemImage: "arrow.up.left.and.arrow.down.right") }
+            Button { model.toggleSelected(shot) } label: {
+                if state.selected {
+                    Label("Deselect", systemImage: "circle")
+                } else {
+                    Label("Select", systemImage: "checkmark.circle")
+                }
+            }
+            if shot.raw != nil, shot.jpeg != nil, !state.imported {
+                Button { model.setRAW(shot, on: state.badge == nil) } label: {
+                    if state.badge == nil {
+                        Label("Bring the RAW", systemImage: "square.stack")
+                    } else {
+                        Label("Don't bring the RAW", systemImage: "square.stack.fill")
+                    }
+                }
+            }
+        } preview: {
+            ShotPeek(file: shot.previewFile, orientation: state.orientation, store: model.previews)
         }
     }
 }
@@ -299,6 +320,20 @@ enum RawBadgeStyle {
     }
 }
 
+/// The long-press preview: the shot at the camera preview's size, shaped to the photo.
+struct ShotPeek: View {
+    let file: CameraFile?
+    let orientation: Int?
+    let store: PreviewStore
+
+    var body: some View {
+        let portrait = PreviewOrientation.isQuarterTurn(orientation ?? 1)
+        PreviewImage(file: file, orientation: orientation, store: store, maxPixel: 1200, fallbackPixel: 300)
+            .aspectRatio(portrait ? 2.0 / 3.0 : 3.0 / 2.0, contentMode: .fit)
+            .frame(width: portrait ? 300 : 370)
+    }
+}
+
 /// Loads a camera preview (cached on disk and, decoded, in memory) and shows it upright.
 ///
 /// `orientation` is the photo's EXIF orientation from `/info`. The camera's preview JPEG has none
@@ -310,8 +345,11 @@ struct PreviewImage: View {
     var maxPixel: CGFloat = 300
     @State private var decoded: DecodedPreview?
     @State private var decodedID: String?
+    /// Showing a smaller cached copy while the `maxPixel` one loads.
+    @State private var isFallback = false
 
-    init(file: CameraFile?, orientation: Int? = nil, store: PreviewStore, maxPixel: CGFloat = 300) {
+    init(file: CameraFile?, orientation: Int? = nil, store: PreviewStore, maxPixel: CGFloat = 300,
+         fallbackPixel: CGFloat? = nil) {
         self.file = file
         self.orientation = orientation
         self.store = store
@@ -320,6 +358,11 @@ struct PreviewImage: View {
         if let file, let hit = DecodedPreviews.shared.get(file, maxPixel: maxPixel) {
             _decoded = State(initialValue: hit)
             _decodedID = State(initialValue: file.id)
+        } else if let file, let fallbackPixel, let hit = DecodedPreviews.shared.get(file, maxPixel: fallbackPixel) {
+            // Already decoded for the grid: show it at once, then the sharper one.
+            _decoded = State(initialValue: hit)
+            _decodedID = State(initialValue: file.id)
+            _isFallback = State(initialValue: true)
         }
     }
 
@@ -335,9 +378,9 @@ struct PreviewImage: View {
         }
         .task(id: file?.id) {
             guard let file else { decoded = nil; decodedID = nil; return }
-            if decodedID == file.id, decoded != nil { return }
+            if decodedID == file.id, decoded != nil, !isFallback { return }
             if let hit = DecodedPreviews.shared.get(file, maxPixel: maxPixel) {
-                decoded = hit; decodedID = file.id
+                decoded = hit; decodedID = file.id; isFallback = false
                 return
             }
             guard let data = try? await store.data(for: file, size: .view), !Task.isCancelled else { return }
@@ -347,6 +390,7 @@ struct PreviewImage: View {
             DecodedPreviews.shared.set(d, file, maxPixel: px)
             decoded = d
             decodedID = file.id
+            isFallback = false
         }
     }
 }
