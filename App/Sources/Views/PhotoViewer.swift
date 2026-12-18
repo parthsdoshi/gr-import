@@ -93,14 +93,6 @@ struct PhotoViewer: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     StatusChip(status: status)
-                    if let b = model.rawBadge(shot) {
-                        HStack(spacing: 3) {
-                            Image(systemName: RawBadgeStyle.symbol(b))
-                            Text("+ RAW")
-                        }
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(RawBadgeStyle.color(b))
-                    }
                     if shot.jpeg == nil, shot.movie != nil {
                         Label("Video", systemImage: "video.fill").font(.system(size: 12)).foregroundStyle(Theme.text2)
                     }
@@ -115,10 +107,29 @@ struct PhotoViewer: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
+                if let raw = model.rawChoice(shot) {
+                    Text("RAW · " + RawBadgeStyle.explain(raw))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.text2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
             }
             Spacer(minLength: 0)
-            if model.selecting || !model.session.selection.shots.isEmpty {
-                SelectToggle(selected: model.isSelected(shot)) { model.toggleSelected(shot) }
+            VStack(alignment: .trailing, spacing: 8) {
+                if let raw = model.rawChoice(shot) {
+                    RawSwitch(choice: raw) { model.setRAW(shot, on: !raw.on) }
+                        .contextMenu {
+                            if raw.byYou {
+                                Button { model.resetRAW(shot) } label: {
+                                    Label("Let the app decide", systemImage: "arrow.uturn.backward")
+                                }
+                            }
+                        }
+                }
+                if model.selecting || !model.session.selection.shots.isEmpty {
+                    SelectToggle(selected: model.isSelected(shot)) { model.toggleSelected(shot) }
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -143,6 +154,50 @@ private struct CircleButton: View {
                 .background(Circle().fill(Color.black.opacity(0.45)))
         }
         .accessibilityLabel(label)
+    }
+}
+
+/// The shot's RAW switch: tap to bring the DNG or leave it on the camera. Says whether that's the
+/// auto rule's call (with its reason's symbol) or yours.
+struct RawSwitch: View {
+    let choice: AppModel.RawChoice
+    let action: () -> Void
+
+    private var tint: Color {
+        if choice.byYou { return Theme.accent }
+        if let a = choice.auto { return RawBadgeStyle.color(a) }
+        return Color.white.opacity(0.9)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: choice.on ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 18))
+                    .foregroundStyle(choice.on ? tint : Color.white.opacity(0.9))
+                Text("RAW").font(.system(size: 14, weight: .semibold))
+                HStack(spacing: 2) {
+                    if choice.byYou {
+                        Image(systemName: RawBadgeStyle.symbol(.picked))
+                        Text("YOU")
+                    } else {
+                        if choice.on, let a = choice.auto { Image(systemName: RawBadgeStyle.symbol(a)) }
+                        Text("AUTO")
+                    }
+                }
+                .font(Theme.mono(11))
+                .foregroundStyle(choice.byYou || choice.on ? tint : Theme.text2)
+            }
+            .foregroundStyle(Theme.text)
+            .padding(.leading, 8)
+            .padding(.trailing, 12)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(Color.black.opacity(0.45)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("RAW")
+        .accessibilityValue(RawBadgeStyle.explain(choice))
+        .accessibilityAddTraits(choice.on ? .isSelected : [])
     }
 }
 

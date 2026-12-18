@@ -133,6 +133,7 @@ final class AppModel: ObservableObject {
         }
         journal = j
         session = j.snapshot
+        dropStaleReports()
         let camera = CameraClient()
         client = camera
         previews = PreviewStore(client: camera)
@@ -188,15 +189,42 @@ final class AppModel: ObservableObject {
 
     /// Why (if at all) this shot's DNG will be imported.
     func rawBadge(_ shot: Shot) -> RawBadge? {
-        guard let raw = shot.raw, !isFileImported(raw) else { return nil }
-        if shot.jpeg == nil { return nil }
-        if session.selection.rawMarked.contains(shot.id) { return .picked }
-        if rawDeclined.contains(shot.id) { return nil }
-        if settings.rawAlways { return .always }
-        guard let r = report(shot) else { return nil }
-        if r.verdict == .over && settings.rawWhenOver { return .over }
-        if r.verdict == .under && settings.rawWhenUnder { return .under }
-        return nil
+        guard let c = rawChoice(shot), c.on else { return nil }
+        return c.byYou ? .picked : c.auto
+    }
+
+    /// What happens to a shot's DNG and who decided: the auto rule, or you.
+    struct RawChoice: Equatable {
+        /// The DNG comes along.
+        var on: Bool
+        /// You switched it, overriding the auto rule.
+        var byYou: Bool
+        /// What the auto rule says and why (nil: it leaves the DNG on the camera).
+        var auto: RawBadge?
+        /// The auto rule has decided (the exposure check ran, or Always is on).
+        var autoKnown: Bool
+    }
+
+    /// nil when there's nothing to decide: no DNG, a RAW-only shot, or the DNG is already imported.
+    func rawChoice(_ shot: Shot) -> RawChoice? {
+        guard let raw = shot.raw, shot.jpeg != nil, !isFileImported(raw) else { return nil }
+        let (auto, known) = autoRAW(shot)
+        if session.selection.rawMarked.contains(shot.id) {
+            return RawChoice(on: true, byYou: true, auto: auto, autoKnown: known)
+        }
+        if rawDeclined.contains(shot.id) {
+            return RawChoice(on: false, byYou: true, auto: auto, autoKnown: known)
+        }
+        return RawChoice(on: auto != nil, byYou: false, auto: auto, autoKnown: known)
+    }
+
+    /// The auto rule's call for a shot's DNG, ignoring your switch.
+    private func autoRAW(_ shot: Shot) -> (RawBadge?, known: Bool) {
+        if settings.rawAlways { return (.always, true) }
+        guard let r = report(shot), r.verdict != .unknown else { return (nil, false) }
+        if r.verdict == .over && settings.rawWhenOver { return (.over, true) }
+        if r.verdict == .under && settings.rawWhenUnder { return (.under, true) }
+        return (nil, true)
     }
 
     func willBringRAW(_ shot: Shot) -> Bool { rawBadge(shot) != nil }
@@ -301,7 +329,14 @@ final class AppModel: ObservableObject {
         refreshSession()
     }
 
+    /// Your RAW switch for one shot. Switching it to what the auto rule says anyway hands the shot
+    /// back to the rule (once the rule has decided), so "you" only shows where you differ from it.
     func setRAW(_ shot: Shot, on: Bool) {
+        let (auto, known) = autoRAW(shot)
+        if known && on == (auto != nil) {
+            resetRAW(shot)
+            return
+        }
         try? journal.update { s in
             if on {
                 s.selection.rawMarked.insert(shot.id)
@@ -310,6 +345,15 @@ final class AppModel: ObservableObject {
                 s.selection.rawMarked.remove(shot.id)
                 s.selection.rawDeclined.insert(shot.id)
             }
+        }
+        refreshSession()
+    }
+
+    /// Back to the auto rule for this shot's DNG.
+    func resetRAW(_ shot: Shot) {
+        try? journal.update { s in
+            s.selection.rawMarked.remove(shot.id)
+            s.selection.rawDeclined.remove(shot.id)
         }
         refreshSession()
     }
@@ -331,6 +375,13 @@ final class AppModel: ObservableObject {
     }
 
     private func refreshSession() { session = journal.snapshot }
+
+    /// Verdicts made under an older auto-RAW rule are dropped, so those shots are checked again.
+    private func dropStaleReports() {
+        guard journal.snapshot.exposure.values.contains(where: { $0.rule != ExposureAnalyzer.ruleVersion }) else { return }
+        try? journal.update { s in s.exposure = s.exposure.filter { $0.value.rule == ExposureAnalyzer.ruleVersion } }
+        session = journal.snapshot
+    }
 
     // MARK: Connecting
 
@@ -404,6 +455,7 @@ final class AppModel: ObservableObject {
                 await previews.clear()
                 await fullPhotos.clear()
             }
+            dropStaleReports()
             refreshSession()
             removeOrphanedJournalFiles()
         }

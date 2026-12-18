@@ -29,32 +29,29 @@ struct SettingsView: View {
     private var rawSection: some View {
         Section {
             Toggle(isOn: $model.settings.rawWhenOver) {
-                rowText("Over-exposed", detail: String(format: "%.0f%% of pixels clipped white, or compensation ≥ +%.1f EV",
-                                                       model.settings.rules.thresholds.highlightClipFraction * 100,
-                                                       model.settings.rules.thresholds.compensationEV ?? 0))
+                rowText("Over-exposed", detail: String(format: "%.0f%% or more of the picture blown to pure white",
+                                                       model.settings.rules.thresholds.highlightClipFraction * 100))
             }
             if model.settings.rawWhenOver {
                 Stepper(value: percent(\.highlightClipFraction), in: 1...30) {
-                    rowText("Clipped-white limit", detail: "\(Int(percent(\.highlightClipFraction).wrappedValue))%")
+                    rowText("Blown-white limit", detail: "\(Int(percent(\.highlightClipFraction).wrappedValue))%")
                 }
             }
             Toggle(isOn: $model.settings.rawWhenUnder) {
-                rowText("Under-exposed", detail: String(format: "%.0f%% of pixels crushed black, or compensation ≤ −%.1f EV",
-                                                        model.settings.rules.thresholds.shadowClipFraction * 100,
-                                                        model.settings.rules.thresholds.compensationEV ?? 0))
+                rowText("Under-exposed", detail: underDetail)
             }
             if model.settings.rawWhenUnder {
                 Stepper(value: percent(\.shadowClipFraction), in: 1...40) {
                     rowText("Crushed-black limit", detail: "\(Int(percent(\.shadowClipFraction).wrappedValue))%")
                 }
             }
-            if model.settings.rawWhenOver || model.settings.rawWhenUnder {
+            if model.settings.rawWhenUnder {
                 Toggle(isOn: compensationOn) {
-                    rowText("Count exposure compensation", detail: "You dialled it in because the light was hard")
+                    rowText("Count minus compensation", detail: "You dialled it down because the light was hard. Plus compensation never counts.")
                 }
                 if model.settings.rules.thresholds.compensationEV != nil {
                     Stepper(value: compensationValue, in: 0.3...3.0, step: 0.3) {
-                        rowText("Compensation limit", detail: String(format: "±%.1f EV", compensationValue.wrappedValue))
+                        rowText("Compensation limit", detail: String(format: "−%.1f EV or lower", compensationValue.wrappedValue))
                     }
                 }
             }
@@ -65,7 +62,7 @@ struct SettingsView: View {
         } header: {
             Text("Bring the RAW (DNG) when")
         } footer: {
-            Text("JPEGs always come over. A DNG stays on the camera unless one of these applies.")
+            Text("JPEGs always come over. A DNG stays on the camera unless one of these applies. A bright picture or plus compensation alone doesn't count as over-exposed. Your RAW switch on a photo beats these rules.")
         }
         .listRowBackground(Theme.surface)
     }
@@ -151,6 +148,13 @@ struct SettingsView: View {
             Text(title)
             Text(detail).font(.system(size: 12)).foregroundStyle(Theme.text2)
         }
+    }
+
+    private var underDetail: String {
+        let t = model.settings.rules.thresholds
+        var s = String(format: "%.0f%% or more crushed to black, or very dark overall", t.shadowClipFraction * 100)
+        if let ev = t.compensationEV { s += String(format: ", or compensation of −%.1f EV or lower", ev) }
+        return s
     }
 
     /// A fraction threshold shown as whole percent.

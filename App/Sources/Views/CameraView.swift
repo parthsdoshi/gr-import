@@ -181,7 +181,7 @@ struct CameraView: View {
             selecting: model.selecting,
             selected: model.isSelected(shot),
             excluded: model.isExcluded(shot),
-            badge: model.rawBadge(shot)
+            raw: model.rawChoice(shot)
         )
         Button {
             if model.selecting { model.toggleSelected(shot) } else { openViewer(shot) }
@@ -199,12 +199,17 @@ struct CameraView: View {
                     Label("Select", systemImage: "checkmark.circle")
                 }
             }
-            if shot.raw != nil, shot.jpeg != nil, !state.imported {
-                Button { model.setRAW(shot, on: state.badge == nil) } label: {
-                    if state.badge == nil {
-                        Label("Bring the RAW", systemImage: "square.stack")
-                    } else {
+            if let raw = state.raw, !state.imported {
+                Button { model.setRAW(shot, on: !raw.on) } label: {
+                    if raw.on {
                         Label("Don't bring the RAW", systemImage: "square.stack.fill")
+                    } else {
+                        Label("Bring the RAW", systemImage: "square.stack")
+                    }
+                }
+                if raw.byYou {
+                    Button { model.resetRAW(shot) } label: {
+                        Label("RAW: let the app decide", systemImage: "arrow.uturn.backward")
                     }
                 }
             }
@@ -228,7 +233,8 @@ struct ShotCell: View, Equatable {
         var selecting: Bool
         var selected: Bool
         var excluded: Bool
-        var badge: AppModel.RawBadge?
+        /// The DNG's fate and who decided it (nil: no DNG to decide about).
+        var raw: AppModel.RawChoice?
     }
 
     let state: Values
@@ -276,17 +282,31 @@ struct ShotCell: View, Equatable {
             .contentShape(Rectangle())
     }
 
+    /// RAW coming by the auto rule: its reason's symbol and colour on black. By you: a person on
+    /// an accent tag. Switched off by you: struck through.
     @ViewBuilder private var badge: some View {
-        if let b = state.badge {
-            HStack(spacing: 2) {
-                Image(systemName: RawBadgeStyle.symbol(b))
-                Text("RAW")
+        if let r = state.raw, !state.imported {
+            if r.byYou {
+                HStack(spacing: 2) {
+                    Image(systemName: RawBadgeStyle.symbol(.picked))
+                    Text("RAW").strikethrough(!r.on)
+                }
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(r.on ? Color.black : Theme.text2)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 4).fill(r.on ? Theme.accent : Color.black.opacity(0.6)))
+            } else if r.on, let b = r.auto {
+                HStack(spacing: 2) {
+                    Image(systemName: RawBadgeStyle.symbol(b))
+                    Text("RAW")
+                }
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(RawBadgeStyle.color(b))
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.6)))
             }
-            .font(.system(size: 9, weight: .bold))
-            .foregroundStyle(RawBadgeStyle.color(b))
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.6)))
         }
     }
 }
@@ -296,7 +316,7 @@ enum RawBadgeStyle {
         switch b {
         case .over: return "sun.max.fill"
         case .under: return "moon.fill"
-        case .picked: return "circle.fill"
+        case .picked: return "person.fill"
         case .always: return "square.stack.fill"
         }
     }
@@ -312,11 +332,25 @@ enum RawBadgeStyle {
 
     static func reason(_ b: AppModel.RawBadge) -> String {
         switch b {
-        case .over: return "on because it's over-exposed"
-        case .under: return "on because it's under-exposed"
-        case .picked: return "on because you picked it"
-        case .always: return "on because Always is on in Settings"
+        case .over: return "it's over-exposed"
+        case .under: return "it's under-exposed"
+        case .picked: return "you picked it"
+        case .always: return "Always is on in Settings"
         }
+    }
+
+    /// One line on who decided the DNG and why, e.g. "Auto: on, it's over-exposed".
+    static func explain(_ c: AppModel.RawChoice) -> String {
+        let auto: String
+        if !c.autoKnown {
+            auto = "still checking the exposure"
+        } else if let a = c.auto {
+            auto = "on, " + reason(a)
+        } else {
+            auto = "off, the exposure is fine"
+        }
+        guard c.byYou else { return "Auto: " + auto }
+        return (c.on ? "You: on" : "You: off") + " (auto: " + auto + ")"
     }
 }
 
