@@ -124,11 +124,13 @@ extension ImageTools {
         let side = CGFloat(maxPixel)
         let w = CGFloat(asset.pixelWidth), h = CGFloat(asset.pixelHeight)
         let target = w >= h ? CGSize(width: side, height: side * h / max(w, 1)) : CGSize(width: side * w / max(h, 1), height: side)
-        var out: UIImage?
+        // Synchronous: the handler has run once, on this thread, before requestImage returns.
+        final class Box: @unchecked Sendable { var image: UIImage? }
+        let box = Box()
         PHImageManager.default().requestImage(for: asset, targetSize: target, contentMode: .aspectFit, options: opts) { image, _ in
-            out = image
+            box.image = image
         }
-        guard let out else { return nil }
+        guard let out = box.image else { return nil }
         return out.preparingForDisplay() ?? out
     }
 
