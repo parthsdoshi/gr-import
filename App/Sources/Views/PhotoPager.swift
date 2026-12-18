@@ -231,6 +231,8 @@ final class PhotoPagerController: UIViewController, UICollectionViewDataSource, 
         for i in previewImages.keys where ViewerWindow.shouldEvict(i, current: page, radius: previewRadius) {
             previewImages[i] = nil
         }
+        // A page that failed (camera busy, out of range) gets another try once it has been away.
+        fullUnavailable = fullUnavailable.filter { !ViewerWindow.shouldEvict($0, current: page, radius: fullRadius) }
 
         for i in ViewerWindow.fullPages(around: page, count: shots.count, radius: fullRadius) {
             ensurePreview(i)

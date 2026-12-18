@@ -33,7 +33,8 @@ actor FullImageStore {
             return url
         }
         let task: Task<URL, Error>
-        if let t = inflight[key] {
+        if let t = inflight[key], !t.isCancelled {
+            // A cancelled one (its page was swiped far away) isn't reused when the page comes back.
             task = t
         } else {
             let request = URLRequest(url: client.fileURL(f), timeoutInterval: 30)
@@ -61,11 +62,11 @@ actor FullImageStore {
         }
         do {
             let result = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
-            inflight[key] = nil
+            if inflight[key] == task { inflight[key] = nil }
             prune()
             return result
         } catch {
-            inflight[key] = nil
+            if inflight[key] == task { inflight[key] = nil }
             throw error
         }
     }
