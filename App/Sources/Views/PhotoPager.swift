@@ -13,6 +13,8 @@ final class ViewerState: ObservableObject {
     @Published var dragging = false
     /// The page on screen is still waiting for its full-size image.
     @Published var loadingFull = false
+    /// The pager, for moving it from SwiftUI (cull mode's Like and Skip).
+    weak var pager: PhotoPagerController?
 
     init(index: Int) { self.index = index }
 }
@@ -22,9 +24,14 @@ struct PhotoPager: UIViewControllerRepresentable {
     let state: ViewerState
     let model: AppModel
     let onClose: () -> Void
+    /// Cull mode: flicking the photo up likes it. Nil: swipe down to close only.
+    var onFlickUp: (() -> Void)? = nil
 
     func makeUIViewController(context: Context) -> PhotoPagerController {
-        PhotoPagerController(shots: shots, state: state, model: model, onClose: onClose)
+        let vc = PhotoPagerController(shots: shots, state: state, model: model, onClose: onClose)
+        vc.onFlickUp = onFlickUp
+        state.pager = vc
+        return vc
     }
 
     // The pager owns its pages; SwiftUI redraws (a selection toggle, an info arriving) change nothing here.
@@ -43,6 +50,9 @@ final class PhotoPagerController: UIViewController, UICollectionViewDataSource, 
     private let state: ViewerState
     private let model: AppModel
     private let onClose: () -> Void
+    var onFlickUp: (() -> Void)?
+    /// The swipe in progress goes up (a like), not down (close).
+    private var flicking = false
 
     private let gap: CGFloat = 20
     private let backdrop = UIView()
@@ -307,12 +317,21 @@ final class PhotoPagerController: UIViewController, UICollectionViewDataSource, 
         }
     }
 
+    /// Shows page `index`, sliding to it, or cutting when `animated` is false.
+    func go(to index: Int, animated: Bool) {
+        guard index >= 0, index < shots.count, collectionView.bounds.width > 0 else { return }
+        cell(current)?.zoom.resetZoom()
+        collectionView.setContentOffset(CGPoint(x: CGFloat(index) * collectionView.bounds.width, y: 0), animated: animated)
+        if !animated { pageChanged(to: index) }
+    }
+
     // MARK: Swipe down to close
 
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         guard g === dismissPan else { return true }
         if cell(current)?.zoom.isZoomedIn == true { return false }
         let v = dismissPan.velocity(in: view)
+        if onFlickUp != nil, v.y < 0, -v.y > abs(v.x) { return true }
         return v.y > 0 && v.y > abs(v.x)
     }
 
@@ -327,7 +346,30 @@ final class PhotoPagerController: UIViewController, UICollectionViewDataSource, 
         let h = view.bounds.height
         switch g.state {
         case .began:
+            flicking = g.velocity(in: view).y < 0 && onFlickUp != nil
             state.dragging = true
+        case .changed where flicking:
+            page?.transform = CGAffineTransform(translationX: t.x * 0.3, y: min(t.y, 20))
+        case .ended where flicking, .cancelled where flicking, .failed where flicking:
+            let v = g.velocity(in: view)
+            if g.state == .ended && ViewerMath.shouldFlickUp(translationY: t.y, velocityY: v.y, height: h) {
+                UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseIn]) {
+                    page?.transform = CGAffineTransform(translationX: t.x * 0.3, y: -h * 0.8).scaledBy(x: 0.85, y: 0.85)
+                    page?.alpha = 0
+                } completion: { _ in
+                    // Moves on to the next shot; then this page is put back for when it's shown again.
+                    self.onFlickUp?()
+                    page?.transform = .identity
+                    page?.alpha = 1
+                    self.state.dragging = false
+                }
+            } else {
+                UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0,
+                               options: [.allowUserInteraction]) {
+                    page?.transform = .identity
+                }
+                state.dragging = false
+            }
         case .changed:
             let p = ViewerMath.dismissProgress(translationY: t.y, height: h)
             let s = 1 - 0.25 * p

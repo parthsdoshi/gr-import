@@ -29,8 +29,15 @@ final class AppModel: ObservableObject {
     }
 
     enum Filter: String, CaseIterable, Identifiable {
-        case new = "New", raw = "RAW coming", picked = "Picked", imported = "Imported", all = "All"
+        case new = "New", liked = "Liked", raw = "RAW coming", picked = "Picked", imported = "Imported", all = "All"
         var id: String { rawValue }
+    }
+
+    /// What an import takes: the usual plan (selection, or everything new), or only the shots
+    /// liked in cull mode.
+    enum ImportScope: Equatable {
+        case normal
+        case liked(bringRAW: Bool)
     }
 
     enum RawBadge { case over, under, picked, always }
@@ -55,7 +62,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var props: CameraProps? = nil
     @Published private(set) var shots: [Shot] = [] { didSet { derived = Derived() } }
     @Published var storage: StorageSlot? = nil { didSet { derived = Derived() } }
-    @Published var filter: Filter = .new { didSet { derived.sections = nil } }
+    @Published var filter: Filter = .new { didSet { derived.sections = nil; derived.planSummary = nil } }
     /// New shows only shots taken since the last import (see `newSince`) unless this is on.
     /// Not saved: every launch starts at "since last import".
     @Published var showAllNew = false { didSet { derived = Derived() } }
@@ -249,6 +256,7 @@ final class AppModel: ObservableObject {
     func filtered(_ f: Filter, _ list: [Shot]) -> [Shot] {
         switch f {
         case .new: return list.filter { !isImported($0) && isSinceLastImport($0) }
+        case .liked: return list.filter { session.selection.liked.contains($0.id) }
         case .raw: return list.filter { rawBadge($0) != nil }
         case .picked: return list.filter { session.selection.rawMarked.contains($0.id) || session.selection.shots.contains($0.id) }
         case .imported: return list.filter { isImported($0) }
@@ -358,8 +366,14 @@ final class AppModel: ObservableObject {
         return s
     }
 
-    private func computePlanSummary() -> PlanSummary {
-        let plan = makePlan()
+    /// The import scope the dock's button uses: only the liked shots while the Liked filter is on.
+    var dockScope: ImportScope { filter == .liked ? .liked(bringRAW: false) : .normal }
+
+    private func computePlanSummary() -> PlanSummary { summary(for: dockScope) }
+
+    /// What an import of `scope` would bring (cull mode's summary asks for the liked one).
+    func summary(for scope: ImportScope) -> PlanSummary {
+        let plan = makePlan(scope)
         var s = PlanSummary()
         for p in plan.files {
             if p.file.kind == .raw { s.raws += 1 } else { s.jpegs += 1 }
@@ -423,6 +437,36 @@ final class AppModel: ObservableObject {
     }
 
     func isExcluded(_ shot: Shot) -> Bool { session.selection.excluded.contains(shot.id) }
+
+    // MARK: Likes (cull mode, journaled)
+
+    func isLiked(_ shot: Shot) -> Bool { session.selection.liked.contains(shot.id) }
+
+    func setLiked(_ shot: Shot, _ on: Bool) {
+        var liked = session.selection.liked
+        if on { liked.insert(shot.id) } else { liked.remove(shot.id) }
+        saveLikes(liked)
+    }
+
+    /// Likes or skips the deck's current shot and moves on.
+    func decide(_ deck: inout CullDeck, _ decision: CullDeck.Decision) {
+        var liked = session.selection.liked
+        deck.decide(decision, liked: &liked)
+        saveLikes(liked)
+    }
+
+    /// Steps the deck back, undoing its last decision.
+    func back(_ deck: inout CullDeck) {
+        var liked = session.selection.liked
+        deck.back(liked: &liked)
+        saveLikes(liked)
+    }
+
+    private func saveLikes(_ liked: Set<String>) {
+        guard liked != session.selection.liked else { return }
+        try? journal.update { $0.selection.liked = liked }
+        refreshSession()
+    }
 
     /// True while the queue has files still to fetch or save (failed ones count until they've used up their retries).
     var hasResumableWork: Bool { session.hasResumableWork() }
@@ -781,10 +825,13 @@ final class AppModel: ObservableObject {
         return out
     }
 
-    func makePlan() -> ImportPlan {
+    func makePlan(_ scope: ImportScope = .normal) -> ImportPlan {
         var rules = settings.effectiveRules
         var selection = session.selection
-        if !selection.shots.isEmpty {
+        if case .liked(let bringRAW) = scope {
+            selection = selection.likedOnly(bringRAW: bringRAW)
+            rules.jpegPolicy = .selectedOnly
+        } else if !selection.shots.isEmpty {
             rules.jpegPolicy = .selectedOnly
         } else {
             selection.shots = []
@@ -792,12 +839,12 @@ final class AppModel: ObservableObject {
         // Importing "all new" means what New shows: since the last import, unless Show all is on.
         // Only older shots not imported yet are left out: RAWs you picked by hand still come, and
         // imported shots stay in for delete-after-import.
-        var scope = shotsInStorage
+        var candidates = shotsInStorage
         if selection.shots.isEmpty && rules.jpegPolicy == .allNew && !showAllNew {
             let since = newSince.after
-            scope = scope.filter { since.contains($0.id) || selection.rawMarked.contains($0.id) || isImported($0) }
+            candidates = candidates.filter { since.contains($0.id) || selection.rawMarked.contains($0.id) || isImported($0) }
         }
-        var plan = ImportPlanner.plan(shots: scope, selection: selection, rules: rules,
+        var plan = ImportPlanner.plan(shots: candidates, selection: selection, rules: rules,
                                       exposure: exposureForPlanning(), imported: ledger)
         // "Always" still respects a shot where you switched the RAW off.
         if settings.rawAlways && !rawDeclined.isEmpty {
@@ -808,14 +855,14 @@ final class AppModel: ObservableObject {
 
     // MARK: Importing
 
-    func startImport() async {
+    func startImport(_ scope: ImportScope = .normal) async {
         // `isImporting` only turns true in `runEngine`, after the awaits below (exposure checks,
         // the Photos prompt). Without this flag a second tap, or import-on-connect, gets through
         // too and two engines download and save the same files.
         guard !isImporting, !isStartingImport, connection == .connected else { return }
         isStartingImport = true
         defer { isStartingImport = false }
-        var plan = makePlan()
+        var plan = makePlan(scope)
         if !plan.needsAnalysis.isEmpty {
             var reports: [String: ExposureReport] = [:]
             for id in plan.needsAnalysis {
@@ -824,7 +871,7 @@ final class AppModel: ObservableObject {
                 if let r = await exposureReport(shot, info: infos[shot.id]) { reports[id] = r }
             }
             if !reports.isEmpty { await commitReports(reports) }
-            plan = makePlan()
+            plan = makePlan(scope)
         }
         guard !plan.files.isEmpty else { return }
         guard await PhotoSaver.requestAccess(needsAlbum: settings.useAlbum) else {

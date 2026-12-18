@@ -68,6 +68,15 @@ final class ViewerMathTests: XCTestCase {
         XCTAssertEqual(right.maxX, 390, accuracy: 0.001)
     }
 
+    func testFlickUpToLike() {
+        let h: CGFloat = 844
+        XCTAssertFalse(ViewerMath.shouldFlickUp(translationY: -40, velocityY: -100, height: h))
+        XCTAssertTrue(ViewerMath.shouldFlickUp(translationY: -150, velocityY: 0, height: h))
+        XCTAssertTrue(ViewerMath.shouldFlickUp(translationY: -40, velocityY: -1500, height: h))
+        XCTAssertFalse(ViewerMath.shouldFlickUp(translationY: -300, velocityY: 800, height: h))
+        XCTAssertFalse(ViewerMath.shouldFlickUp(translationY: 100, velocityY: 0, height: h))
+    }
+
     func testSwipeDownToDismiss() {
         let h: CGFloat = 844
         XCTAssertFalse(ViewerMath.shouldDismiss(translationY: 40, velocityY: 100, height: h))

@@ -58,13 +58,16 @@ public struct Selection: Codable, Hashable, Sendable {
     public var excluded: Set<String> = []
     /// Shots whose RAW you switched off by hand: no exposure rule or "always" brings it.
     public var rawDeclined: Set<String> = []
+    /// Shots you hearted in cull mode (shot ids). "Import liked" imports just these.
+    public var liked: Set<String> = []
 
     public init(shots: Set<String> = [], rawMarked: Set<String> = [], excluded: Set<String> = [],
-                rawDeclined: Set<String> = []) {
+                rawDeclined: Set<String> = [], liked: Set<String> = []) {
         self.shots = shots; self.rawMarked = rawMarked; self.excluded = excluded; self.rawDeclined = rawDeclined
+        self.liked = liked
     }
 
-    enum CodingKeys: String, CodingKey { case shots, rawMarked, excluded, rawDeclined }
+    enum CodingKeys: String, CodingKey { case shots, rawMarked, excluded, rawDeclined, liked }
 
     /// Tolerates journals written before a field existed.
     public init(from decoder: Decoder) throws {
@@ -73,6 +76,7 @@ public struct Selection: Codable, Hashable, Sendable {
         rawMarked = try c.decodeIfPresent(Set<String>.self, forKey: .rawMarked) ?? []
         excluded = try c.decodeIfPresent(Set<String>.self, forKey: .excluded) ?? []
         rawDeclined = try c.decodeIfPresent(Set<String>.self, forKey: .rawDeclined) ?? []
+        liked = try c.decodeIfPresent(Set<String>.self, forKey: .liked) ?? []
     }
 }
 

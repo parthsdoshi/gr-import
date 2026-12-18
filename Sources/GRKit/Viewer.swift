@@ -63,6 +63,15 @@ public enum ViewerMath {
     }
 }
 
+extension ViewerMath {
+    /// Whether letting go of a swipe up likes the photo (cull mode): far enough, or flicked up.
+    public static func shouldFlickUp(translationY: CGFloat, velocityY: CGFloat, height: CGFloat) -> Bool {
+        if velocityY > 300 { return false }                  // pulled back down
+        if velocityY < -900 && translationY < -20 { return true }
+        return translationY < -height * 0.15
+    }
+}
+
 /// Which pages the viewer keeps loaded around the one on screen.
 public enum ViewerWindow {
     /// Pages to hold full-size images for, the current one first, then the next, then the previous.

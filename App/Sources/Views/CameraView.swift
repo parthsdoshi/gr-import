@@ -6,7 +6,18 @@ struct CameraView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var ble: CameraBluetooth
     @State private var showPairing = false
-    @State private var viewer: ViewerRequest?
+    @State private var cover: Cover?
+
+    /// What's full screen over the grid.
+    private enum Cover: Identifiable {
+        case viewer(ViewerRequest)
+        case cull(ViewerRequest, source: String)
+        var id: UUID {
+            switch self {
+            case .viewer(let r), .cull(let r, _): return r.id
+            }
+        }
+    }
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 3), count: 4)
 
@@ -48,11 +59,24 @@ struct CameraView: View {
                         }
                     }
                 }
+                ToolbarItem(placement: .principal) {
+                    if !model.shots.isEmpty && !model.selecting {
+                        Button { openCull() } label: { Label("Cull", systemImage: "heart") .labelStyle(.titleAndIcon) }
+                            .font(.system(size: 16))
+                    }
+                }
             }
-            .fullScreenCover(item: $viewer) { request in
-                PhotoViewer(shots: request.shots, start: request.start) { closeViewer() }
-                    .environmentObject(model)
-                    .presentationBackground(.clear)   // the grid shows through as you swipe down
+            .fullScreenCover(item: $cover) { cover in
+                Group {
+                    switch cover {
+                    case .viewer(let r):
+                        PhotoViewer(shots: r.shots, start: r.start) { closeCover() }
+                    case .cull(let r, let source):
+                        CullView(shots: r.shots, source: source) { closeCover() }
+                    }
+                }
+                .environmentObject(model)
+                .presentationBackground(.clear)   // the grid shows through as you swipe down
             }
             .sheet(isPresented: $showPairing) {
                 PairingView().environmentObject(model).environmentObject(ble)
@@ -75,8 +99,9 @@ struct CameraView: View {
     private var filterChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(AppModel.Filter.allCases) { f in
-                    Chip(title: f.rawValue, count: f == .all ? nil : model.count(f), on: model.filter == f) {
+                // Liked only once there are likes (cull mode).
+                ForEach(AppModel.Filter.allCases.filter { $0 != .liked || model.filter == .liked || model.count(.liked) > 0 }) { f in
+                    Chip(title: f == .liked ? "♥ Liked" : f.rawValue, count: f == .all ? nil : model.count(f), on: model.filter == f) {
                         model.filter = f
                     }
                 }
@@ -201,13 +226,22 @@ struct CameraView: View {
         guard let start = list.firstIndex(where: { $0.id == shot.id }) else { return }
         var t = Transaction()
         t.disablesAnimations = true
-        withTransaction(t) { viewer = ViewerRequest(shots: list, start: start) }
+        withTransaction(t) { cover = .viewer(ViewerRequest(shots: list, start: start)) }
     }
 
-    private func closeViewer() {
+    /// Cull mode over the grid's shots as they are now, newest first.
+    private func openCull() {
+        let list = model.sections.flatMap(\.shots)
+        guard !list.isEmpty else { return }
         var t = Transaction()
         t.disablesAnimations = true
-        withTransaction(t) { viewer = nil }
+        withTransaction(t) { cover = .cull(ViewerRequest(shots: list, start: 0), source: model.filter.rawValue) }
+    }
+
+    private func closeCover() {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { cover = nil }
     }
 
     @ViewBuilder private func cell(_ shot: Shot) -> some View {
@@ -219,7 +253,8 @@ struct CameraView: View {
             selecting: model.selecting,
             selected: model.isSelected(shot),
             excluded: model.isExcluded(shot),
-            raw: model.rawChoice(shot)
+            raw: model.rawChoice(shot),
+            liked: model.isLiked(shot)
         )
         Button {
             if model.selecting { model.toggleSelected(shot) } else { openViewer(shot) }
@@ -273,6 +308,8 @@ struct ShotCell: View, Equatable {
         var excluded: Bool
         /// The DNG's fate and who decided it (nil: no DNG to decide about).
         var raw: AppModel.RawChoice?
+        /// Hearted in cull mode.
+        var liked = false
     }
 
     let state: Values
@@ -308,6 +345,12 @@ struct ShotCell: View, Equatable {
                     Image(systemName: state.selected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 17))
                         .foregroundStyle(state.selected ? Theme.accent : Color.white.opacity(0.85))
+                        .padding(5)
+                } else if state.liked {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Theme.accent)
+                        .shadow(color: .black.opacity(0.6), radius: 2)
                         .padding(5)
                 }
             }
@@ -558,7 +601,7 @@ struct ImportDock: View {
                 let s = model.planSummary
                 if !s.isEmpty {
                     Button {
-                        Task { await model.startImport() }
+                        Task { await model.startImport(model.dockScope) }
                     } label: {
                         HStack {
                             Text(title(s))
@@ -584,7 +627,7 @@ struct ImportDock: View {
 
     private func title(_ s: AppModel.PlanSummary) -> String {
         let selected = !model.session.selection.shots.isEmpty
-        var t = selected ? "Import selected: " : "Import "
+        var t = model.filter == .liked ? "Import liked: " : (selected ? "Import selected: " : "Import ")
         t += "\(s.jpegs) JPG"
         if s.raws > 0 { t += " + \(s.raws) RAW" }
         return t
