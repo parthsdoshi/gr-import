@@ -1,6 +1,7 @@
 import Foundation
 import GRKit
 import ImageIO
+import SwiftUI
 import UIKit
 
 /// Fetches and caches the camera's preview JPEGs.
@@ -8,14 +9,13 @@ import UIKit
 /// The grid and the exposure check both use `size=view` (720×480 on a GR IV). `thumb` has black
 /// bars above and below the picture (jeph/gr-photo research/protocol/http-api.md §2.3), which
 /// would read as crushed shadows in a histogram and look wrong cropped into a cell.
-/// The camera's HTTP server is small, so at most three requests run at once.
+/// The camera's HTTP server is small, so at most three requests run at once, newest first, so
+/// the cells on screen load before the ones a fast scroll flew past.
 actor PreviewStore {
     private let client: CameraClient
     private let directory: URL
     private var inflight: [String: Task<Data, Error>] = [:]
-    private var running = 0
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-    private let limit = 3
+    private let gate = RequestGate(limit: 3)
 
     init(client: CameraClient) {
         self.client = client
@@ -26,10 +26,23 @@ actor PreviewStore {
 
     func data(for file: CameraFile, size: PreviewSize = .view) async throws -> Data {
         let key = (file.id + "-" + size.rawValue).replacingOccurrences(of: "/", with: "_")
-        let url = directory.appendingPathComponent(key)
-        if let d = try? Data(contentsOf: url), !d.isEmpty { return d }
         if let t = inflight[key] { return try await t.value }
-        let t = Task<Data, Error> { try await self.fetch(file, size: size, to: url) }
+        let url = directory.appendingPathComponent(key)
+        // Disk read and network both run in the task, off this actor, so one slow read
+        // doesn't hold up every other cell's lookup.
+        let t = Task<Data, Error>.detached(priority: .userInitiated) { [client, gate] in
+            if let d = try? Data(contentsOf: url), !d.isEmpty { return d }
+            await gate.acquire()
+            do {
+                let d = try await client.preview(file, size: size)
+                await gate.release()
+                try? d.write(to: url, options: .atomic)
+                return d
+            } catch {
+                await gate.release()
+                throw error
+            }
+        }
         inflight[key] = t
         defer { inflight[key] = nil }
         return try await t.value
@@ -39,37 +52,83 @@ actor PreviewStore {
     func clear() {
         try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    }
-
-    private func fetch(_ file: CameraFile, size: PreviewSize, to url: URL) async throws -> Data {
-        await acquire()
-        defer { release() }
-        let d = try await client.preview(file, size: size)
-        try? d.write(to: url, options: .atomic)
-        return d
-    }
-
-    private func acquire() async {
-        if running < limit { running += 1; return }
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in waiters.append(c) }
-    }
-
-    private func release() {
-        if waiters.isEmpty { running -= 1 } else { waiters.removeFirst().resume() }
+        DecodedPreviews.shared.removeAll()
     }
 }
 
+/// A decoded preview, before the photo's own orientation is applied.
+final class DecodedPreview: @unchecked Sendable {
+    let image: CGImage
+    /// The preview's own EXIF Orientation tag, already applied to `image`.
+    let embeddedOrientation: Int?
+
+    init(image: CGImage, embeddedOrientation: Int?) {
+        self.image = image
+        self.embeddedOrientation = embeddedOrientation
+    }
+
+    /// The orientation still to apply, given the photo's orientation from `/info`.
+    func pendingOrientation(info: Int?) -> Int {
+        PreviewOrientation.pending(info: info, embedded: embeddedOrientation, width: image.width, height: image.height)
+    }
+
+    /// True when the upright picture is taller than wide.
+    func isPortrait(info: Int?) -> Bool {
+        let quarter = PreviewOrientation.isQuarterTurn(pendingOrientation(info: info))
+        return quarter ? image.width > image.height : image.height > image.width
+    }
+}
+
+/// Decoded previews in memory, so scrolling back up shows cells at once instead of decoding again.
+final class DecodedPreviews: @unchecked Sendable {
+    static let shared = DecodedPreviews()
+    private let cache: NSCache<NSString, DecodedPreview> = {
+        let c = NSCache<NSString, DecodedPreview>()
+        c.totalCostLimit = 96 * 1024 * 1024   // bytes of decoded pixels
+        return c
+    }()
+
+    static func key(_ file: CameraFile, maxPixel: CGFloat) -> NSString { "\(file.id)|\(Int(maxPixel))" as NSString }
+
+    func get(_ file: CameraFile, maxPixel: CGFloat) -> DecodedPreview? {
+        cache.object(forKey: Self.key(file, maxPixel: maxPixel))
+    }
+
+    func set(_ p: DecodedPreview, _ file: CameraFile, maxPixel: CGFloat) {
+        cache.setObject(p, forKey: Self.key(file, maxPixel: maxPixel), cost: p.image.bytesPerRow * p.image.height)
+    }
+
+    func removeAll() { cache.removeAllObjects() }
+}
+
 enum ImageTools {
-    /// Decodes a JPEG into a small, correctly rotated image for display.
-    static func thumbnail(_ data: Data, maxPixel: CGFloat) -> UIImage? {
+    /// Decodes a JPEG into a small image for display, with its own EXIF orientation applied.
+    static func thumbnail(_ data: Data, maxPixel: CGFloat) -> DecodedPreview? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+        let embedded = (props?[kCGImagePropertyOrientation] as? NSNumber)?.intValue
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,   // decode here, off the main thread, not at first draw
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
-        return UIImage(cgImage: cg)
+        return DecodedPreview(image: cg, embeddedOrientation: embedded)
+    }
+
+    /// SwiftUI's orientation for an EXIF orientation value.
+    static func orientation(_ exif: Int) -> Image.Orientation {
+        switch exif {
+        case 2: return .upMirrored
+        case 3: return .down
+        case 4: return .downMirrored
+        case 5: return .leftMirrored
+        case 6: return .right
+        case 7: return .rightMirrored
+        case 8: return .left
+        default: return .up
+        }
     }
 
     /// Luminance histogram of a preview JPEG, from a ≤400 px copy.

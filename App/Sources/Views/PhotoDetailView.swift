@@ -15,7 +15,8 @@ struct PhotoDetailView: View {
             if let shot {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        PreviewImage(file: shot.previewFile, maxPixel: 1200)
+                        PreviewImage(file: shot.previewFile, orientation: model.infos[shot.id]?.orientation,
+                                     store: model.previews, maxPixel: 1200)
                             .scaledToFit()
                             .frame(maxWidth: .infinity)
                         VStack(alignment: .leading, spacing: 12) {

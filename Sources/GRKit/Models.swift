@@ -178,17 +178,67 @@ public struct PhotoInfo: Codable, Hashable, Sendable {
         return Double(s).map { sign * $0 }
     }
 
-    /// Capture date. The camera has no time zone, so it's read in `timeZone` (the phone's).
+    /// Capture time. `datetime` is the camera's clock with no zone (`YYYY-MM-DDThh:mm:ss`), read
+    /// in `timeZone`; a trailing `Z` or `±hh[:]mm` is honoured. Parsed by hand: the grid groups
+    /// every shot by day, and a DateFormatter per call made that a visible stall.
     public func captureDate(timeZone: TimeZone = .current) -> Date? {
         guard let s = datetime else { return nil }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = timeZone
-        for fmt in ["yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd HH:mm:ss", "yyyy:MM:dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ssZ"] {
-            f.dateFormat = fmt
-            if let d = f.date(from: s) { return d }
+        return Self.parseCaptureDate(s, timeZone: timeZone)
+    }
+
+    static func parseCaptureDate(_ s: String, timeZone: TimeZone) -> Date? {
+        let u = Array(s.utf8)
+        guard u.count >= 19 else { return nil }
+        func num(_ at: Int, _ len: Int) -> Int? {
+            guard at + len <= u.count else { return nil }
+            var v = 0
+            for i in at..<(at + len) {
+                let c = u[i]
+                guard c >= 48 && c <= 57 else { return nil }
+                v = v * 10 + Int(c - 48)
+            }
+            return v
         }
-        return nil
+        let dash = UInt8(ascii: "-"), colon = UInt8(ascii: ":"), t = UInt8(ascii: "T"), space = UInt8(ascii: " ")
+        guard (u[4] == dash || u[4] == colon), u[7] == u[4], (u[10] == t || u[10] == space),
+              u[13] == colon, u[16] == colon,
+              let y = num(0, 4), let mo = num(5, 2), let d = num(8, 2),
+              let h = num(11, 2), let mi = num(14, 2), let se = num(17, 2),
+              (1...12).contains(mo), (1...31).contains(d), h < 24, mi < 60, se < 61
+        else { return nil }
+        // Days since 1970-01-01 (proleptic Gregorian), H. Hinnant's days_from_civil.
+        let yy = mo <= 2 ? y - 1 : y
+        let era = (yy >= 0 ? yy : yy - 399) / 400
+        let yoe = yy - era * 400
+        let doy = (153 * (mo > 2 ? mo - 3 : mo + 9) + 2) / 5 + d - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let days = era * 146_097 + doe - 719_468
+        guard d <= Self.daysIn(month: mo, year: y) else { return nil }
+        let local = TimeInterval(days * 86_400 + h * 3_600 + mi * 60 + se)
+
+        let rest = u[19...]
+        if rest.isEmpty {
+            // Local wall time → UTC; the second pass gets the offset right across a DST change.
+            let guess = timeZone.secondsFromGMT(for: Date(timeIntervalSince1970: local))
+            let offset = timeZone.secondsFromGMT(for: Date(timeIntervalSince1970: local - TimeInterval(guess)))
+            return Date(timeIntervalSince1970: local - TimeInterval(offset))
+        }
+        if rest.count == 1 && rest.first == UInt8(ascii: "Z") { return Date(timeIntervalSince1970: local) }
+        let sign = rest.first == UInt8(ascii: "+") ? 1 : (rest.first == dash ? -1 : 0)
+        guard sign != 0 else { return nil }
+        let digits = rest.dropFirst().filter { $0 != colon }
+        guard digits.count == 4 || digits.count == 2, digits.allSatisfy({ $0 >= 48 && $0 <= 57 }) else { return nil }
+        let ds = digits.map { Int($0 - 48) }
+        let oh = ds[0] * 10 + ds[1], om = ds.count == 4 ? ds[2] * 10 + ds[3] : 0
+        return Date(timeIntervalSince1970: local - TimeInterval(sign * (oh * 3_600 + om * 60)))
+    }
+
+    private static func daysIn(month: Int, year: Int) -> Int {
+        switch month {
+        case 2: return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 ? 29 : 28
+        case 4, 6, 9, 11: return 30
+        default: return 31
+        }
     }
 }
 

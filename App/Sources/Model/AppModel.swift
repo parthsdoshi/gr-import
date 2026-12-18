@@ -53,19 +53,19 @@ final class AppModel: ObservableObject {
 
     @Published private(set) var connection: Connection = .idle
     @Published private(set) var props: CameraProps? = nil
-    @Published private(set) var shots: [Shot] = []
-    @Published var storage: StorageSlot? = nil
-    @Published var filter: Filter = .new
+    @Published private(set) var shots: [Shot] = [] { didSet { derived = Derived() } }
+    @Published var storage: StorageSlot? = nil { didSet { derived = Derived() } }
+    @Published var filter: Filter = .new { didSet { derived.sections = nil } }
     @Published var selecting = false
-    @Published private(set) var session: SessionState
-    @Published private(set) var infos: [String: PhotoInfo] = [:]
+    @Published private(set) var session: SessionState { didSet { derived = Derived() } }
+    @Published private(set) var infos: [String: PhotoInfo] = [:] { didSet { derived = Derived() } }
     @Published private(set) var liveBytes: [String: Int64] = [:]
     @Published private(set) var isImporting = false
     @Published private(set) var isPausing = false
     @Published private(set) var isReconnecting = false
     @Published var showImporting = false
     @Published var settings: AppSettings {
-        didSet { settingsChanged(from: oldValue) }
+        didSet { derived = Derived(); settingsChanged(from: oldValue) }
     }
     /// Shots where you switched the RAW off although a rule would bring it.
     var rawDeclined: Set<String> { session.selection.rawDeclined }
@@ -89,6 +89,20 @@ final class AppModel: ObservableObject {
     private var connectTask: Task<Void, Never>?
     private var joinedSSID: String?
     private var infoCacheDirty = 0
+    /// Grid sections, counts, plan summary and card status, computed once per change of what they
+    /// depend on instead of on every redraw (a redraw happens for every published change).
+    private var derived = Derived()
+    private struct Derived {
+        var sections: [DaySection]?
+        var counts: [Filter: Int] = [:]
+        var planSummary: PlanSummary?
+        var cardStatus: CardStatus?
+    }
+    /// Download progress waiting to be shown (see `handle(_:)`).
+    private var pendingBytes: [String: Int64] = [:]
+    private var progressFlush: Task<Void, Never>?
+    /// Writes the info cache in order, off the main thread.
+    private static let ioQueue = DispatchQueue(label: "GRImport.info-cache", qos: .utility)
     private var isStartingImport = false
 
     init() {
@@ -154,7 +168,12 @@ final class AppModel: ObservableObject {
 
     func willBringRAW(_ shot: Shot) -> Bool { rawBadge(shot) != nil }
 
-    func count(_ f: Filter) -> Int { filtered(f, shotsInStorage).count }
+    func count(_ f: Filter) -> Int {
+        if let n = derived.counts[f] { return n }
+        let n = filtered(f, shotsInStorage).count
+        derived.counts[f] = n
+        return n
+    }
 
     func filtered(_ f: Filter, _ list: [Shot]) -> [Shot] {
         switch f {
@@ -167,14 +186,26 @@ final class AppModel: ObservableObject {
 
     /// Visible shots grouped by capture day, newest first.
     var sections: [DaySection] {
+        if let s = derived.sections { return s }
+        let s = computeSections()
+        derived.sections = s
+        return s
+    }
+
+    private static let dayFormatter: DateFormatter = {
+        let fmt = DateFormatter()
+        fmt.setLocalizedDateFormatFromTemplate("EEEE d MMM")
+        return fmt
+    }()
+
+    private func computeSections() -> [DaySection] {
         let list = filtered(filter, shotsInStorage)
         let cal = Calendar.current
         var order: [String] = []
         var groups: [String: [Shot]] = [:]
         var titles: [String: String] = [:]
         var sortDates: [String: Date] = [:]
-        let fmt = DateFormatter()
-        fmt.setLocalizedDateFormatFromTemplate("EEEE d MMM")
+        let fmt = Self.dayFormatter
         for shot in list.reversed() {
             let key: String
             if let d = infos[shot.id]?.captureDate() {
@@ -195,10 +226,20 @@ final class AppModel: ObservableObject {
     }
 
     var cardStatus: CardStatus {
-        CardStatus.compute(shots: shots, imported: session.imported, storage: storage)
+        if let c = derived.cardStatus { return c }
+        let c = CardStatus.compute(shots: shots, imported: session.imported, storage: storage)
+        derived.cardStatus = c
+        return c
     }
 
     var planSummary: PlanSummary {
+        if let s = derived.planSummary { return s }
+        let s = computePlanSummary()
+        derived.planSummary = s
+        return s
+    }
+
+    private func computePlanSummary() -> PlanSummary {
         let plan = makePlan()
         var s = PlanSummary()
         for p in plan.files {
@@ -404,16 +445,41 @@ final class AppModel: ObservableObject {
         let fresh = shots.filter { !isImported($0) }.reversed()
         let rest = shots.filter { isImported($0) }.reversed()
         let queue = Array(fresh) + Array(rest)
+        let client = self.client
         infoTask = Task {
+            // Results are handed to the UI in batches: publishing each one redrew every screen
+            // (and re-sorted the grid) once per photo, which is what made the app feel laggy.
+            var newInfos: [String: PhotoInfo] = [:]
+            var newReports: [String: ExposureReport] = [:]
+            var lastFlush = Date()
             for shot in queue {
                 if Task.isCancelled { break }
-                await loadInfo(shot)
-                if shot.raw != nil, shot.jpeg != nil, !isImported(shot), report(shot) == nil {
-                    await analyze(shot)
+                if infos[shot.id] == nil, let f = shot.jpeg ?? shot.raw ?? shot.movie,
+                   let info = try? await client.info(f) {
+                    newInfos[shot.id] = info
+                }
+                if shot.raw != nil, shot.jpeg != nil, !isImported(shot), report(shot) == nil,
+                   let r = await exposureReport(shot, info: newInfos[shot.id] ?? infos[shot.id]) {
+                    newReports[shot.id] = r
+                }
+                // Soon after start (the shots on screen), then every couple of seconds.
+                let due = Date().timeIntervalSince(lastFlush) > (infos.isEmpty ? 0.3 : 1.5)
+                if due || newInfos.count >= 60 {
+                    await applyInfoBatch(newInfos, newReports)
+                    newInfos = [:]; newReports = [:]; lastFlush = Date()
                 }
             }
+            await applyInfoBatch(newInfos, newReports)
             saveInfoCache(force: true)
         }
+    }
+
+    private func applyInfoBatch(_ newInfos: [String: PhotoInfo], _ newReports: [String: ExposureReport]) async {
+        if !newInfos.isEmpty {
+            infos.merge(newInfos) { _, new in new }
+            saveInfoCache(force: false)
+        }
+        if !newReports.isEmpty { await commitReports(newReports) }
     }
 
     private func loadInfo(_ shot: Shot) async {
@@ -425,25 +491,41 @@ final class AppModel: ObservableObject {
 
     private func saveInfoCache(force: Bool) {
         infoCacheDirty += 1
-        if force || infoCacheDirty >= 50 {
+        if force || infoCacheDirty >= 10 {
             infoCacheDirty = 0
-            Store.save(infos, "info-cache.json")
+            let snapshot = infos
+            Self.ioQueue.async { Store.save(snapshot, "info-cache.json") }
         }
     }
 
-    /// Exposure check of one shot from its preview's histogram and EXIF compensation.
+    /// Exposure check of one shot from its preview's histogram and EXIF compensation, saved to the journal.
     func analyze(_ shot: Shot) async {
-        guard let jpeg = shot.jpeg else { return }
+        if infos[shot.id] == nil { await loadInfo(shot) }
+        guard let r = await exposureReport(shot, info: infos[shot.id]) else { return }
+        await commitReports([shot.id: r])
+    }
+
+    /// Computes a shot's exposure report without touching the journal.
+    private func exposureReport(_ shot: Shot, info: PhotoInfo?) async -> ExposureReport? {
+        guard let jpeg = shot.jpeg else { return nil }
         let data = try? await previews.data(for: jpeg, size: .view)
-        // JPEG decode + pixel pass: keep it off the main actor (the info loop runs this per shot).
+        // JPEG decode + pixel pass: keep it off the main actor.
         let histogram: Histogram? = await Task.detached(priority: .utility) {
             data.flatMap { ImageTools.histogram($0) }
         }.value
-        if infos[shot.id] == nil { await loadInfo(shot) }
-        let info = infos[shot.id]
-        guard histogram != nil || info != nil else { return }
-        let r = ExposureAnalyzer.analyze(histogram: histogram, info: info, thresholds: settings.rules.thresholds)
-        try? journal.update { $0.exposure[shot.id] = r }
+        guard histogram != nil || info != nil else { return nil }
+        return ExposureAnalyzer.analyze(histogram: histogram, info: info, thresholds: settings.rules.thresholds)
+    }
+
+    /// Writes exposure reports to the journal in one go, off the main thread: each journal write
+    /// re-encodes and fsyncs the whole session file.
+    private func commitReports(_ reports: [String: ExposureReport]) async {
+        let journal = self.journal
+        await Task.detached(priority: .utility) {
+            try? journal.update { s in
+                for (id, r) in reports { s.exposure[id] = r }
+            }
+        }.value
         refreshSession()
     }
 
@@ -495,9 +577,13 @@ final class AppModel: ObservableObject {
         defer { isStartingImport = false }
         var plan = makePlan()
         if !plan.needsAnalysis.isEmpty {
+            var reports: [String: ExposureReport] = [:]
             for id in plan.needsAnalysis {
-                if let shot = shots.first(where: { $0.id == id }) { await analyze(shot) }
+                guard let shot = shots.first(where: { $0.id == id }) else { continue }
+                if infos[shot.id] == nil { await loadInfo(shot) }
+                if let r = await exposureReport(shot, info: infos[shot.id]) { reports[id] = r }
             }
+            if !reports.isEmpty { await commitReports(reports) }
             plan = makePlan()
         }
         guard !plan.files.isEmpty else { return }
@@ -549,9 +635,24 @@ final class AppModel: ObservableObject {
     private func handle(_ event: EngineEvent) {
         switch event {
         case .progress(let id, let bytes, _):
-            liveBytes[id] = bytes
+            // Progress arrives for every network chunk. Publishing each redrew the whole app
+            // hundreds of times a second during an import; show it four times a second instead.
+            pendingBytes[id] = bytes
+            if progressFlush == nil {
+                progressFlush = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard let self else { return }
+                    self.progressFlush = nil
+                    let pending = self.pendingBytes
+                    self.pendingBytes = [:]
+                    let live = self.session.queue.filter { !$0.state.isDone }.map(\.id)
+                    var next = self.liveBytes
+                    for id in live { if let b = pending[id] { next[id] = b } }
+                    if next != self.liveBytes { self.liveBytes = next }
+                }
+            }
         case .stateChanged(let id, let state):
-            if state.isDone { liveBytes[id] = nil }
+            if state.isDone { liveBytes[id] = nil; pendingBytes[id] = nil }
             refreshSession()
             background.update(done: session.queue.filter { $0.state.isDone }.count,
                               total: session.queue.count)
