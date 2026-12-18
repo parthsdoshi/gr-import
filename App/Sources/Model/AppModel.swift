@@ -29,7 +29,7 @@ final class AppModel: ObservableObject {
     }
 
     enum Filter: String, CaseIterable, Identifiable {
-        case new = "New", raw = "RAW coming", picked = "Picked", all = "All"
+        case new = "New", raw = "RAW coming", picked = "Picked", imported = "Imported", all = "All"
         var id: String { rawValue }
     }
 
@@ -61,6 +61,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var infos: [String: PhotoInfo] = [:] { didSet { derived = Derived() } }
     /// Camera files found already in the photo library (imported by another app), by `LibraryMatcher`.
     @Published private(set) var inLibrary: Set<String> = [] { didSet { derived = Derived() } }
+    /// Whether the app can read the photo library to find those.
+    @Published private(set) var libraryAccess: LibraryAccess = LibraryScanner.access
     @Published private(set) var liveBytes: [String: Int64] = [:]
     @Published private(set) var isImporting = false
     @Published private(set) var isPausing = false
@@ -101,6 +103,7 @@ final class AppModel: ObservableObject {
         var counts: [Filter: Int] = [:]
         var planSummary: PlanSummary?
         var cardStatus: CardStatus?
+        var inPhotos: Int?
     }
     /// Download progress waiting to be shown (see `handle(_:)`).
     private var pendingBytes: [String: Int64] = [:]
@@ -108,6 +111,15 @@ final class AppModel: ObservableObject {
     /// Writes the info cache in order, off the main thread.
     private static let ioQueue = DispatchQueue(label: "GRImport.info-cache", qos: .utility)
     private var isStartingImport = false
+    // Camera-roll matching (see `matchLibrary()`).
+    private var isMatchingLibrary = false
+    private var rematchLibrary = false
+    private var lastLibraryMatch = Date.distantPast
+    /// Library items read for the last match and the dates they span; dropped when the library changes.
+    private var libraryCache: (from: Date, to: Date, assets: [LibraryAsset])?
+    private var libraryGeneration = 0
+    private var libraryChangeTask: Task<Void, Never>?
+    private lazy var libraryWatcher = LibraryWatcher { [weak self] in self?.libraryChanged() }
 
     init() {
         let dir = Store.directory.appendingPathComponent("journal", isDirectory: true)
@@ -201,6 +213,7 @@ final class AppModel: ObservableObject {
         case .new: return list.filter { !isImported($0) }
         case .raw: return list.filter { rawBadge($0) != nil }
         case .picked: return list.filter { session.selection.rawMarked.contains($0.id) || session.selection.shots.contains($0.id) }
+        case .imported: return list.filter { isImported($0) }
         case .all: return list
         }
     }
@@ -492,6 +505,8 @@ final class AppModel: ObservableObject {
                 if due || newInfos.count >= 60 {
                     await applyInfoBatch(newInfos, newReports)
                     newInfos = [:]; newReports = [:]; lastFlush = Date()
+                    // Match the shots whose dates just arrived, without waiting for the whole card.
+                    if Date().timeIntervalSince(lastLibraryMatch) > 15 { await matchLibrary() }
                 }
             }
             await applyInfoBatch(newInfos, newReports)
@@ -563,21 +578,78 @@ final class AppModel: ObservableObject {
     }
 
     /// Marks shots that are already in the photo library (imported by another app, e.g. GR WORLD)
-    /// as imported. Looks only at library items from the days the camera's shots were taken.
+    /// as imported. Looks only at library items from around the days the camera's shots were
+    /// taken. Runs again when more shot infos arrive, when the library changes, and when the app
+    /// comes back to the foreground (e.g. after full Photos access was granted in Settings).
     func matchLibrary() async {
         guard settings.matchLibrary, !shots.isEmpty else { return }
+        if isMatchingLibrary { rematchLibrary = true; return }
+        isMatchingLibrary = true
+        defer { isMatchingLibrary = false }
+        repeat {
+            rematchLibrary = false
+            await matchLibraryOnce()
+        } while rematchLibrary && settings.matchLibrary
+    }
+
+    private func matchLibraryOnce() async {
+        lastLibraryMatch = Date()
+        let access = await LibraryScanner.requestAccess()
+        if access != libraryAccess {
+            libraryAccess = access
+            libraryCache = nil
+        }
+        guard access == .full || access == .limited else { return }
+        libraryWatcher.start()
         var dates: [String: Date] = [:]
-        for shot in shots { if let d = infos[shot.id]?.captureDate() { dates[shot.id] = d } }
+        var aspects: [String: Double] = [:]
+        for shot in shots {
+            guard let info = infos[shot.id] else { continue }
+            if let d = info.captureDate() { dates[shot.id] = d }
+            if let a = LibraryMatcher.aspect(info.aspectRatio) { aspects[shot.id] = a }
+        }
         guard let first = dates.values.min(), let last = dates.values.max() else { return }
         let margin: TimeInterval = 27 * 3600   // the camera's clock has no time zone
-        guard let library = await LibraryScanner.assets(from: first - margin, to: last + margin) else { return }
+        let from = first - margin, to = last + margin
+        let library: [LibraryAsset]
+        if let c = libraryCache, c.from <= from, c.to >= to {
+            library = c.assets
+        } else {
+            let generation = libraryGeneration
+            library = await LibraryScanner.assets(from: from, to: to)
+            if generation == libraryGeneration { libraryCache = (from, to, library) }
+        }
         let list = shots
-        let found = await Task.detached(priority: .utility) {
-            LibraryMatcher.match(shots: list, dates: dates, library: library)
+        let result = await Task.detached(priority: .utility) {
+            LibraryMatcher.matchDetailed(shots: list, dates: dates, aspects: aspects, library: library)
         }.value
         guard settings.matchLibrary else { return }
-        if found != inLibrary { inLibrary = found }
-        Store.save(LibraryMatches(cameraID: session.cameraID, files: found), "library-matches.json")
+        if result.files != inLibrary { inLibrary = result.files }
+        Store.save(LibraryMatches(cameraID: session.cameraID, files: result.files), "library-matches.json")
+    }
+
+    /// The library changed (another app saved photos, or one was deleted): read it again soon,
+    /// or after the running import, whose own saves change it too.
+    private func libraryChanged() {
+        libraryGeneration += 1
+        libraryCache = nil
+        libraryChangeTask?.cancel()
+        libraryChangeTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            while let s = self, s.isImporting, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+            guard !Task.isCancelled else { return }
+            await self?.matchLibrary()
+        }
+    }
+
+    /// Shots counted as imported only because they're already in Photos.
+    var inPhotosCount: Int {
+        if let n = derived.inPhotos { return n }
+        let n = shotsInStorage.filter { isOnlyInLibrary($0) }.count
+        derived.inPhotos = n
+        return n
     }
 
     // MARK: Planning

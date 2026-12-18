@@ -49,6 +49,8 @@ struct RootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
+            // Photos may have changed meanwhile (another app imported, or access was granted).
+            Task { await model.matchLibrary() }
             // Coming back: reconnect, which also resumes an unfinished import.
             if model.connection == .connected {
                 if model.hasResumableWork {
