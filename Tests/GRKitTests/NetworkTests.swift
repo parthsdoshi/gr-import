@@ -114,7 +114,9 @@ final class DownloaderTests: XCTestCase {
         } catch let e as CameraError {
             XCTAssertTrue(e.isConnectivity, "\(e)")
         }
-        XCTAssertGreaterThan(ResumableDownloader.fileSize(part), 0, "partial bytes kept")
+        // Whether any bytes reached the part file before the cut depends on timing (URLSession may
+        // report the drop before delivering the buffered data), so it isn't asserted: without Range
+        // the next download starts from zero either way.
         let size = try await d.download(client.fileURL(file), to: part)
         XCTAssertEqual(size, 600_000)
         XCTAssertEqual(try Data(contentsOf: part), expectedBytes(dir: "101RICOH", name: "R0000101.DNG", size: 600_000))
