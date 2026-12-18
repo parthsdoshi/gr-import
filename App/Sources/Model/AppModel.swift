@@ -83,6 +83,8 @@ final class AppModel: ObservableObject {
     let client: CameraClient
     let journal: JournalStore
     let previews: PreviewStore
+    /// Full-size photos for the viewer.
+    let fullPhotos: FullImageStore
     private let saver = PhotoSaver()
     private let background = BackgroundImport()
     private lazy var link = BluetoothWiFiLink(model: self)
@@ -122,6 +124,7 @@ final class AppModel: ObservableObject {
         let camera = CameraClient()
         client = camera
         previews = PreviewStore(client: camera)
+        fullPhotos = FullImageStore(client: camera)
         settings = Store.load(AppSettings.self, "settings.json") ?? AppSettings()
         library = Store.load([ImageControlLook].self, "looks.json") ?? []
         infos = Store.load([String: PhotoInfo].self, "info-cache.json") ?? [:]
@@ -386,6 +389,7 @@ final class AppModel: ObservableObject {
                 infos = [:]
                 inLibrary = []
                 await previews.clear()
+                await fullPhotos.clear()
             }
             refreshSession()
             removeOrphanedJournalFiles()

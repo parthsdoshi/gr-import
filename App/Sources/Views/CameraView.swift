@@ -6,6 +6,7 @@ struct CameraView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var ble: CameraBluetooth
     @State private var showPairing = false
+    @State private var viewer: ViewerRequest?
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 3), count: 4)
 
@@ -46,8 +47,10 @@ struct CameraView: View {
                     }
                 }
             }
-            .navigationDestination(for: String.self) { id in
-                PhotoDetailView(shotID: id)
+            .fullScreenCover(item: $viewer) { request in
+                PhotoViewer(shots: request.shots, start: request.start) { closeViewer() }
+                    .environmentObject(model)
+                    .presentationBackground(.clear)   // the grid shows through as you swipe down
             }
             .sheet(isPresented: $showPairing) {
                 PairingView().environmentObject(model).environmentObject(ble)
@@ -115,6 +118,22 @@ struct CameraView: View {
         }
     }
 
+    /// Opens the viewer on `shot`, paging through the grid as it is now (filter, storage and order).
+    /// The viewer fades itself in and out, so the cover's own slide is turned off.
+    private func openViewer(_ shot: Shot) {
+        let list = model.sections.flatMap(\.shots)
+        guard let start = list.firstIndex(where: { $0.id == shot.id }) else { return }
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { viewer = ViewerRequest(shots: list, start: start) }
+    }
+
+    private func closeViewer() {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t) { viewer = nil }
+    }
+
     @ViewBuilder private func cell(_ shot: Shot) -> some View {
         let state = ShotCell.Values(
             shot: shot,
@@ -130,7 +149,7 @@ struct CameraView: View {
             Button { model.toggleSelected(shot) } label: { ShotCell(state: state, store: model.previews).equatable() }
                 .buttonStyle(.plain)
         } else {
-            NavigationLink(value: shot.id) { ShotCell(state: state, store: model.previews).equatable() }
+            Button { openViewer(shot) } label: { ShotCell(state: state, store: model.previews).equatable() }
                 .buttonStyle(.plain)
         }
     }
