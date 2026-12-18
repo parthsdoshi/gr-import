@@ -56,6 +56,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var shots: [Shot] = [] { didSet { derived = Derived() } }
     @Published var storage: StorageSlot? = nil { didSet { derived = Derived() } }
     @Published var filter: Filter = .new { didSet { derived.sections = nil } }
+    /// New shows only shots taken since the last import (see `newSince`) unless this is on.
+    /// Not saved: every launch starts at "since last import".
+    @Published var showAllNew = false { didSet { derived = Derived() } }
     @Published var selecting = false
     @Published private(set) var session: SessionState { didSet { derived = Derived() } }
     @Published private(set) var infos: [String: PhotoInfo] = [:] { didSet { derived = Derived() } }
@@ -104,7 +107,14 @@ final class AppModel: ObservableObject {
         var planSummary: PlanSummary?
         var cardStatus: CardStatus?
         var inPhotos: Int?
+        var newSince: NewSince.Result?
     }
+    /// Newest capture time imported by this app, per camera, saved after each import.
+    private struct LastImport: Codable {
+        var cameraID: String?
+        var newestCapture: Date
+    }
+    private var lastImport = Store.load(LastImport.self, "last-import.json")
     /// Download progress waiting to be shown (see `handle(_:)`).
     private var pendingBytes: [String: Int64] = [:]
     private var progressFlush: Task<Void, Never>?
@@ -238,12 +248,59 @@ final class AppModel: ObservableObject {
 
     func filtered(_ f: Filter, _ list: [Shot]) -> [Shot] {
         switch f {
-        case .new: return list.filter { !isImported($0) }
+        case .new: return list.filter { !isImported($0) && isSinceLastImport($0) }
         case .raw: return list.filter { rawBadge($0) != nil }
         case .picked: return list.filter { session.selection.rawMarked.contains($0.id) || session.selection.shots.contains($0.id) }
         case .imported: return list.filter { isImported($0) }
         case .all: return list
         }
+    }
+
+    // MARK: New since last import
+
+    /// Which shots were taken after the last import (`NewSince`), for this storage.
+    var newSince: NewSince.Result {
+        if let r = derived.newSince { return r }
+        let list = shotsInStorage
+        var dates: [String: Date] = [:]
+        for shot in list { if let d = infos[shot.id]?.captureDate() { dates[shot.id] = d } }
+        let saved = lastImport?.cameraID == session.cameraID ? lastImport?.newestCapture : nil
+        let imported = session.imported, found = inLibrary
+        let r = NewSince.compute(
+            shots: list, dates: dates,
+            importedByApp: { s in s.previewFile.map { imported.contains($0.id) } ?? false },
+            inPhotos: { s in s.previewFile.map { found.contains($0.id) } ?? false },
+            saved: saved)
+        derived.newSince = r
+        return r
+    }
+
+    /// In the New view: taken since the last import, or every shot when "Show all" is on.
+    func isSinceLastImport(_ shot: Shot) -> Bool {
+        showAllNew || newSince.after.contains(shot.id)
+    }
+
+    /// Shots not imported yet but older than the last import, left out of New until "Show all".
+    var olderNotImportedCount: Int {
+        let since = newSince
+        guard since.hasCutoff else { return 0 }
+        return shotsInStorage.filter { !isImported($0) && !since.after.contains($0.id) }.count
+    }
+
+    /// Saves the newest capture time imported by this app, so the cutoff holds after those
+    /// shots are deleted from the card.
+    private func rememberLastImport() {
+        var newest = lastImport?.cameraID == session.cameraID ? lastImport?.newestCapture : nil
+        for shot in shots {
+            guard let f = shot.previewFile, session.imported.contains(f.id),
+                  let d = infos[shot.id]?.captureDate() else { continue }
+            if newest == nil || d > newest! { newest = d }
+        }
+        guard let newest, newest != lastImport?.newestCapture || lastImport?.cameraID != session.cameraID else { return }
+        let record = LastImport(cameraID: session.cameraID, newestCapture: newest)
+        lastImport = record
+        Store.save(record, "last-import.json")
+        derived = Derived()
     }
 
     /// Visible shots grouped by capture day, newest first.
@@ -732,7 +789,15 @@ final class AppModel: ObservableObject {
         } else {
             selection.shots = []
         }
-        var plan = ImportPlanner.plan(shots: shotsInStorage, selection: selection, rules: rules,
+        // Importing "all new" means what New shows: since the last import, unless Show all is on.
+        // Only older shots not imported yet are left out: RAWs you picked by hand still come, and
+        // imported shots stay in for delete-after-import.
+        var scope = shotsInStorage
+        if selection.shots.isEmpty && rules.jpegPolicy == .allNew && !showAllNew {
+            let since = newSince.after
+            scope = scope.filter { since.contains($0.id) || selection.rawMarked.contains($0.id) || isImported($0) }
+        }
+        var plan = ImportPlanner.plan(shots: scope, selection: selection, rules: rules,
                                       exposure: exposureForPlanning(), imported: ledger)
         // "Always" still respects a shot where you switched the RAW off.
         if settings.rawAlways && !rawDeclined.isEmpty {
@@ -847,6 +912,7 @@ final class AppModel: ObservableObject {
         isReconnecting = false
         liveBytes = [:]
         refreshSession()
+        rememberLastImport()
         background.end()
         if summary.remaining == 0 && summary.failed == 0 {
             try? journal.clearFinished()

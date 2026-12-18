@@ -22,6 +22,7 @@ struct CameraView: View {
                         if model.storages.count > 1 { storagePicker }
                         if !model.shots.isEmpty {
                             filterChips
+                            newSinceNote
                             libraryNote
                             cardBanner
                             ForEach(model.sections) { section in
@@ -118,6 +119,43 @@ struct CameraView: View {
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.text2)
         }
+    }
+
+    /// In New: what "since the last import" means right now, and the switch to show every shot
+    /// not imported yet.
+    @ViewBuilder private var newSinceNote: some View {
+        let since = model.newSince
+        let older = model.olderNotImportedCount
+        if model.filter == .new && since.hasCutoff && (older > 0 || model.showAllNew) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: model.showAllNew ? "tray.full" : "clock.arrow.circlepath")
+                    .foregroundStyle(Theme.accent)
+                Text(newSinceText(since, older: older))
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.text2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(model.showAllNew ? "Since last import" : "Show all") {
+                    model.showAllNew.toggle()
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private static let cutoffFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.setLocalizedDateFormatFromTemplate("EEE d MMM jmm")
+        return f
+    }()
+
+    private func newSinceText(_ since: NewSince.Result, older: Int) -> String {
+        if model.showAllNew {
+            return "Showing every shot not imported yet, including \(older) from before your last import."
+        }
+        let when = since.cutoff.map { " (\(Self.cutoffFormatter.string(from: $0)))" } ?? ""
+        let from = since.fromPhotos ? "the newest shot already in Photos\(when)" : "your last import\(when)"
+        return "Shots since \(from). \(older) older \(older == 1 ? "shot isn't" : "shots aren't") imported."
     }
 
     @ViewBuilder private var cardBanner: some View {
