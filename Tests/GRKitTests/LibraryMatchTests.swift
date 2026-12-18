@@ -38,7 +38,7 @@ final class LibraryMatchTests: XCTestCase {
 
     func testNameMatchToleratesTimeZoneSteps() {
         let a = shot(3)
-        for offset in [3600.0, -9 * 3600, 5.5 * 3600, 5.75 * 3600, 1] {
+        for offset: TimeInterval in [3600, -9 * 3600, 5.5 * 3600, 5.75 * 3600, 1] {
             let found = LibraryMatcher.match(
                 shots: [a], dates: [a.id: t0],
                 library: [LibraryAsset(filenames: ["R0000003.JPG"], date: t0.addingTimeInterval(offset))])
@@ -48,7 +48,7 @@ final class LibraryMatchTests: XCTestCase {
 
     func testSameNameFromAnotherLapOfTheCounterIsNotAMatch() {
         let a = shot(3)
-        for offset in [30.0 * 86400, 3600 + 37, 27 * 3600] {
+        for offset: TimeInterval in [30 * 86400, 3600 + 37, 27 * 3600] {
             let found = LibraryMatcher.match(
                 shots: [a], dates: [a.id: t0],
                 library: [LibraryAsset(filenames: ["R0000003.JPG"], date: t0.addingTimeInterval(offset))])
