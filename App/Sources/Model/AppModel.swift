@@ -78,6 +78,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var isPausing = false
     @Published private(set) var isReconnecting = false
     @Published var showImporting = false
+    @Published var showFixes = false
     @Published var settings: AppSettings {
         didSet { derived = Derived(); settingsChanged(from: oldValue) }
     }
@@ -98,6 +99,8 @@ final class AppModel: ObservableObject {
     /// Full-size photos for the viewer.
     let fullPhotos: FullImageStore
     private let saver = PhotoSaver()
+    /// The auto-fix review list.
+    lazy var fixes = FixStore(saver: saver)
     private let background = BackgroundImport()
     private lazy var link = BluetoothWiFiLink(model: self)
     private var engineTask: Task<Void, Never>?
@@ -907,8 +910,12 @@ final class AppModel: ObservableObject {
         isImporting = true
         isPausing = false
         showImporting = true
+        let fixes = self.fixes
+        let sink: PhotoLibrarySink = settings.autoFix
+            ? AutoFixSink(inner: saver, candidates: fixCandidates()) { item in Task { @MainActor in fixes.add(item) } }
+            : saver
         let engine = ImportEngine(journal: journal, source: WiFiCameraSource(client: client), link: link,
-                                  sink: saver) { [weak self] event in
+                                  sink: sink) { [weak self] event in
             Task { @MainActor in self?.handle(event) }
         }
         let parallel = settings.effectiveRules.parallelDownloads
@@ -1046,6 +1053,23 @@ final class AppModel: ObservableObject {
         } else {
             library.append(look)
         }
+    }
+
+    // MARK: Auto-fix
+
+    /// Shots in the queue whose DNG comes because the exposure check flagged them (or you picked
+    /// the RAW of a flagged shot): auto-fix develops those after they're in Photos.
+    private func fixCandidates() -> [String: FixCandidate] {
+        var out: [String: FixCandidate] = [:]
+        for q in session.queue where q.planned.file.kind == .raw && !q.state.isDone {
+            let id = q.planned.shotID
+            guard out[id] == nil, let report = session.exposure[id], report.verdict.flagged else { continue }
+            let name = shots.first(where: { $0.id == id })?.jpeg?.name
+                ?? session.queue.first(where: { $0.planned.shotID == id && $0.planned.file.kind == .jpeg })?.planned.file.name
+                ?? q.planned.file.name
+            out[id] = FixCandidate(report: report, name: name, captured: infos[id]?.captureDate())
+        }
+        return out
     }
 
     // MARK: Settings

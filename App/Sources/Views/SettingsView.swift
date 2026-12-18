@@ -12,6 +12,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 rawSection
+                autoFixSection
                 importSection
                 afterSection
                 cameraSection
@@ -63,6 +64,43 @@ struct SettingsView: View {
             Text("Bring the RAW (DNG) when")
         } footer: {
             Text("JPEGs always come over. A DNG stays on the camera unless one of these applies. A bright picture or plus compensation alone doesn't count as over-exposed. Your RAW switch on a photo beats these rules.")
+        }
+        .listRowBackground(Theme.surface)
+    }
+
+    private var autoFixSection: some View {
+        Section {
+            Toggle(isOn: $model.settings.autoFix) {
+                rowText("Auto-fix bad shots", detail: "When an over- or under-exposed shot comes with its RAW, develop the DNG on your phone and list it for review. Nothing changes in Photos until you accept.")
+            }
+            if model.settings.autoFix {
+                Picker(selection: $model.settings.fixOutput.format) {
+                    ForEach(FixOutput.Format.allCases, id: \.self) { Text($0.label).tag($0) }
+                } label: {
+                    rowText("Save as", detail: "HEIC is about half the size of JPEG")
+                }
+                Picker(selection: $model.settings.fixOutput.destination) {
+                    Text("Edit the photo").tag(FixOutput.Destination.editOriginal)
+                    Text("Add a new photo").tag(FixOutput.Destination.newPhoto)
+                } label: {
+                    rowText("Accepted fixes", detail: model.settings.fixOutput.destination == .editOriginal
+                            ? "Replaces the camera JPEG as an edit. Revert in Photos brings it back; the RAW stays attached."
+                            : "Keeps the camera JPEG and adds the fix next to it")
+                }
+            }
+            Button {
+                model.showFixes = true
+            } label: {
+                HStack {
+                    Text("Review auto-fixed shots")
+                    Spacer()
+                    if model.fixes.openCount > 0 {
+                        Text("\(model.fixes.openCount)").font(Theme.mono(14)).foregroundStyle(Theme.text2)
+                    }
+                }
+            }
+        } header: {
+            Text("Auto-fix")
         }
         .listRowBackground(Theme.surface)
     }

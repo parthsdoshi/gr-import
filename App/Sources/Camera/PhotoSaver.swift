@@ -1,6 +1,7 @@
 import Foundation
 import GRKit
 import Photos
+import UniformTypeIdentifiers
 
 /// Saves imported shots into Photos.
 ///
@@ -101,6 +102,116 @@ final class PhotoSaver: PhotoLibrarySink, @unchecked Sendable {
         }
         if let m = shot.movie { out.append([(.video, m)]) }
         return out
+    }
+
+    // MARK: Auto-fix
+
+    enum FixSaveError: LocalizedError {
+        case photoGone, noEditingInput, notAllowed
+        var errorDescription: String? {
+            switch self {
+            case .photoGone: return "The photo is no longer in Photos."
+            case .noEditingInput: return "Photos wouldn't let GR Import edit this photo."
+            case .notAllowed: return "Saving a fix needs full Photos access. Turn it on in Settings → Privacy → Photos → GR Import."
+            }
+        }
+    }
+
+    /// Identifies GR Import's fixes in an asset's adjustment data.
+    static let fixFormat = "com.parthsdoshi.grimport.autofix"
+
+    /// Saves a developed fix: as an edit of `assetID` (Photos' Revert brings the camera JPEG back)
+    /// or as a new photo next to it. Returns the asset that holds the fix.
+    func saveFix(_ data: Data, format: FixOutput.Format, destination: FixOutput.Destination,
+                 assetID: String, recipe: FixRecipe, name: String) async throws -> String {
+        guard await Self.requestFullAccess() else { throw FixSaveError.notAllowed }
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject else {
+            throw FixSaveError.photoGone
+        }
+        switch destination {
+        case .editOriginal:
+            try await edit(asset, data: data, format: format, recipe: recipe)
+            return assetID
+        case .newPhoto:
+            return try await addFixedCopy(of: asset, data: data, format: format, name: name)
+        }
+    }
+
+    /// Undoes a saved fix: reverts the edit, or deletes the new photo (Photos asks first).
+    func undoFix(assetID: String, destination: FixOutput.Destination) async throws {
+        guard await Self.requestFullAccess() else { throw FixSaveError.notAllowed }
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject else { return }
+        let target = asset
+        switch destination {
+        case .editOriginal:
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest(for: target).revertAssetContentToOriginal()
+            }
+        case .newPhoto:
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetChangeRequest.deleteAssets([target] as NSArray)
+            }
+        }
+    }
+
+    static func requestFullAccess() async -> Bool {
+        switch PHPhotoLibrary.authorizationStatus(for: .readWrite) {
+        case .authorized, .limited: return true
+        case .notDetermined:
+            let s = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            return s == .authorized || s == .limited
+        default: return false
+        }
+    }
+
+    private func edit(_ asset: PHAsset, data: Data, format: FixOutput.Format, recipe: FixRecipe) async throws {
+        let input: PHContentEditingInput = try await withCheckedThrowingContinuation { cont in
+            let o = PHContentEditingInputRequestOptions()
+            o.isNetworkAccessAllowed = true
+            // Always rendered from the DNG, so an earlier fix's adjustment data isn't needed.
+            o.canHandleAdjustmentData = { _ in false }
+            asset.requestContentEditingInput(with: o) { input, _ in
+                if let input { cont.resume(returning: input) } else { cont.resume(throwing: FixSaveError.noEditingInput) }
+            }
+        }
+        let output = PHContentEditingOutput(contentEditingInput: input)
+        output.adjustmentData = PHAdjustmentData(formatIdentifier: Self.fixFormat, formatVersion: "1",
+                                                 data: (try? JSONEncoder().encode(recipe)) ?? Data())
+        let url: URL
+        if format == .heic {
+            url = try output.renderedContentURL(for: .heic)
+        } else {
+            url = output.renderedContentURL
+        }
+        try data.write(to: url, options: .atomic)
+        let target = asset
+        try await PHPhotoLibrary.shared().performChanges {
+            PHAssetChangeRequest(for: target).contentEditingOutput = output
+        }
+    }
+
+    private func addFixedCopy(of asset: PHAsset, data: Data, format: FixOutput.Format, name: String) async throws -> String {
+        let opts = options
+        var collection: PHAssetCollection?
+        if let album = opts.albumName, !album.isEmpty { collection = try? await self.album(named: album) }
+        let target = collection
+        let created = asset.creationDate
+        let location = asset.location
+        let box = IDBox()
+        try await PHPhotoLibrary.shared().performChanges {
+            let request = PHAssetCreationRequest.forAsset()
+            let o = PHAssetResourceCreationOptions()
+            o.originalFilename = name
+            request.addResource(with: .photo, data: data, options: o)
+            request.creationDate = created
+            request.location = location
+            box.set(request.placeholderForCreatedAsset?.localIdentifier)
+            if let target, let p = request.placeholderForCreatedAsset, let change = PHAssetCollectionChangeRequest(for: target) {
+                change.addAssets([p] as NSArray)
+            }
+        }
+        guard let id = box.get() else { throw SaveError.nothingToSave }
+        return id
     }
 
     private func album(named name: String) async throws -> PHAssetCollection? {
