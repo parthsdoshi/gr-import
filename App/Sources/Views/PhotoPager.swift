@@ -282,7 +282,7 @@ final class PhotoPagerController: UIViewController, UICollectionViewDataSource, 
         guard assetID != nil || cameraUp else { return }   // tried again on the next swipe
         let orientation = model.infos[shot.id]?.orientation
         let px = maxPixel
-        let store = model.fullImages
+        let store = model.fullPhotos
         fullTasks[i] = Task { [weak self] in
             var image: UIImage?
             if let assetID {
