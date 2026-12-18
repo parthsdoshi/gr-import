@@ -6,6 +6,7 @@ A native iPhone app for importing photos from a Ricoh GR IV, built to be faster 
 
 - **Hands-off connection.** Pair once over Bluetooth. After that the app wakes the camera (even when it's off), turns its Wi-Fi on, reads the password and joins the network itself.
 - **Imports what's new.** The grid opens on shots you haven't imported yet. Shots you've already imported are dimmed, so nothing comes over twice.
+- **Full-screen viewer.** Tap a thumbnail to open it, swipe between shots in grid order, pinch or double-tap to zoom, swipe down to close. It shows the camera preview at once, then the full-size JPEG (from Photos if it was already imported, otherwise from the camera). The ⓘ button has the exposure check and the RAW and import switches.
 - **JPG by default, RAW only when it matters.** A DNG comes over only when:
   - the JPEG is **over-exposed** (too much clipped white, or exposure compensation past a limit),
   - the JPEG is **under-exposed** (too much crushed black, or compensation past a limit),

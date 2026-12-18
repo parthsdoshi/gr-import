@@ -114,7 +114,7 @@ struct PhotoDetailView: View {
             if let info = model.infos[shot.id] {
                 Divider().overlay(Theme.line)
                 HStack {
-                    Text(exifLine(info)).font(Theme.mono(13)).foregroundStyle(Theme.text2)
+                    Text(ViewerText.exif(info)).font(Theme.mono(13)).foregroundStyle(Theme.text2)
                     Spacer()
                 }
                 .padding(.horizontal, 14).padding(.vertical, 11)
@@ -128,15 +128,6 @@ struct PhotoDetailView: View {
         if imported { return "DNG already in Photos" }
         if let b = model.rawBadge(shot) { return "DNG · " + RawBadgeStyle.reason(b) }
         return "DNG stays on the camera"
-    }
-
-    private func exifLine(_ i: PhotoInfo) -> String {
-        var parts: [String] = []
-        if let s = i.sv { parts.append("ISO \(s)") }
-        if let a = i.av { parts.append(a.hasPrefix("F") ? a : "f/\(a)") }
-        if let t = i.tv { parts.append(t) }
-        if let x = i.xv, x != "0.0", x != "0" { parts.append("\(x) EV") }
-        return parts.joined(separator: " · ")
     }
 }
 
