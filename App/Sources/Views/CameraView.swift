@@ -120,6 +120,7 @@ struct CameraView: View {
             shot: shot,
             orientation: model.infos[shot.id]?.orientation,
             imported: model.isImported(shot),
+            inLibrary: model.isOnlyInLibrary(shot),
             selecting: model.selecting,
             selected: model.isSelected(shot),
             excluded: model.isExcluded(shot),
@@ -144,6 +145,8 @@ struct ShotCell: View, Equatable {
         var shot: Shot
         var orientation: Int?
         var imported: Bool
+        /// Counted as imported because it was found in Photos, not imported by this app.
+        var inLibrary: Bool
         var selecting: Bool
         var selected: Bool
         var excluded: Bool
@@ -165,7 +168,7 @@ struct ShotCell: View, Equatable {
             .overlay(alignment: .topTrailing) { badge.padding(5) }
             .overlay(alignment: .bottomTrailing) {
                 if state.imported {
-                    Image(systemName: "checkmark.circle.fill")
+                    Image(systemName: state.inLibrary ? "photo.circle.fill" : "checkmark.circle.fill")
                         .font(.system(size: 15))
                         .foregroundStyle(Color.white.opacity(0.9), Theme.bg)
                         .padding(5)

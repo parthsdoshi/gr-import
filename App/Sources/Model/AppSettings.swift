@@ -21,6 +21,8 @@ struct AppSettings: Codable, Equatable {
     var notifyCardFullyImported = true
     /// Turn the camera's Wi-Fi off when an import finishes.
     var wifiOffWhenDone = false
+    /// Count shots already in the photo library (imported by another app) as imported.
+    var matchLibrary = true
 
     init() {
         rules.rawPolicy = .exposureOrMarked
@@ -40,6 +42,7 @@ struct AppSettings: Codable, Equatable {
         useAlbum = (try? c.decode(Bool.self, forKey: .useAlbum)) ?? useAlbum
         notifyCardFullyImported = (try? c.decode(Bool.self, forKey: .notifyCardFullyImported)) ?? notifyCardFullyImported
         wifiOffWhenDone = (try? c.decode(Bool.self, forKey: .wifiOffWhenDone)) ?? wifiOffWhenDone
+        matchLibrary = (try? c.decode(Bool.self, forKey: .matchLibrary)) ?? matchLibrary
     }
 
     /// The rules handed to GRKit's planner. Manual picks always count; the exposure rule is
