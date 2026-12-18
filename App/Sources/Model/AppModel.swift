@@ -452,18 +452,6 @@ final class AppModel: ObservableObject {
             var newInfos: [String: PhotoInfo] = [:]
             var newReports: [String: ExposureReport] = [:]
             var lastFlush = Date()
-            func flush() async {
-                if !newInfos.isEmpty {
-                    infos.merge(newInfos) { _, new in new }
-                    newInfos = [:]
-                    saveInfoCache(force: false)
-                }
-                if !newReports.isEmpty {
-                    await commitReports(newReports)
-                    newReports = [:]
-                }
-                lastFlush = Date()
-            }
             for shot in queue {
                 if Task.isCancelled { break }
                 if infos[shot.id] == nil, let f = shot.jpeg ?? shot.raw ?? shot.movie,
@@ -476,11 +464,22 @@ final class AppModel: ObservableObject {
                 }
                 // Soon after start (the shots on screen), then every couple of seconds.
                 let due = Date().timeIntervalSince(lastFlush) > (infos.isEmpty ? 0.3 : 1.5)
-                if due || newInfos.count >= 60 { await flush() }
+                if due || newInfos.count >= 60 {
+                    await applyInfoBatch(newInfos, newReports)
+                    newInfos = [:]; newReports = [:]; lastFlush = Date()
+                }
             }
-            await flush()
+            await applyInfoBatch(newInfos, newReports)
             saveInfoCache(force: true)
         }
+    }
+
+    private func applyInfoBatch(_ newInfos: [String: PhotoInfo], _ newReports: [String: ExposureReport]) async {
+        if !newInfos.isEmpty {
+            infos.merge(newInfos) { _, new in new }
+            saveInfoCache(force: false)
+        }
+        if !newReports.isEmpty { await commitReports(newReports) }
     }
 
     private func loadInfo(_ shot: Shot) async {
