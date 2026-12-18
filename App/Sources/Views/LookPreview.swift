@@ -16,20 +16,20 @@ enum LookRenderer {
         guard !extent.isEmpty else { return nil }
         var img = source
         if r.exposureEV != 0 {
-            img = img.applyingFilter("CIExposureAdjust", ["inputEV": r.exposureEV])
+            img = img.applyingFilter("CIExposureAdjust", parameters: ["inputEV": r.exposureEV])
         }
         if r.monochrome {
             let w = CIVector(x: r.mix[0], y: r.mix[1], z: r.mix[2], w: 0)
-            img = img.applyingFilter("CIColorMatrix", [
+            img = img.applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": w, "inputGVector": w, "inputBVector": w,
                 "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1),
             ])
         } else {
             if r.saturation != 1 {
-                img = img.applyingFilter("CIColorControls", ["inputSaturation": r.saturation])
+                img = img.applyingFilter("CIColorControls", parameters: ["inputSaturation": r.saturation])
             }
             if r.hueDegrees != 0 {
-                img = img.applyingFilter("CIHueAdjust", ["inputAngle": r.hueDegrees * .pi / 180])
+                img = img.applyingFilter("CIHueAdjust", parameters: ["inputAngle": r.hueDegrees * .pi / 180])
             }
         }
         if r.warmth != 0 || r.greenMagenta != 0 {
@@ -37,14 +37,14 @@ enum LookRenderer {
             let red = 1 + 0.15 * r.warmth + 0.05 * r.greenMagenta
             let green = 1 - 0.12 * r.greenMagenta
             let blue = 1 - 0.15 * r.warmth + 0.05 * r.greenMagenta
-            img = img.applyingFilter("CIColorMatrix", [
+            img = img.applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": CIVector(x: red, y: 0, z: 0, w: 0),
                 "inputGVector": CIVector(x: 0, y: green, z: 0, w: 0),
                 "inputBVector": CIVector(x: 0, y: 0, z: blue, w: 0),
             ])
         }
         if let t = r.tint, r.tintAmount > 0 {
-            img = img.applyingFilter("CIColorMonochrome", [
+            img = img.applyingFilter("CIColorMonochrome", parameters: [
                 "inputColor": CIColor(red: t[0], green: t[1], blue: t[2]),
                 "inputIntensity": r.tintAmount,
             ])
@@ -53,29 +53,29 @@ enum LookRenderer {
             let xs: [Double] = [0, 0.25, 0.5, 0.75, 1]
             var params: [String: Any] = [:]
             for i in 0..<5 { params["inputPoint\(i)"] = CIVector(x: xs[i], y: r.curve[i]) }
-            img = img.applyingFilter("CIToneCurve", params)
+            img = img.applyingFilter("CIToneCurve", parameters: params)
         }
         if r.clarity != 0 {
-            img = img.applyingFilter("CIUnsharpMask", [
+            img = img.applyingFilter("CIUnsharpMask", parameters: [
                 "inputRadius": max(extent.width, extent.height) * 0.02,
                 "inputIntensity": r.clarity,
             ])
         }
         if r.sharpness > 0 {
-            img = img.applyingFilter("CISharpenLuminance", ["inputSharpness": r.sharpness * 2])
+            img = img.applyingFilter("CISharpenLuminance", parameters: ["inputSharpness": r.sharpness * 2])
         } else if r.sharpness < 0 {
-            img = img.clampedToExtent().applyingFilter("CIGaussianBlur", ["inputRadius": -r.sharpness * 4])
+            img = img.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: ["inputRadius": -r.sharpness * 4])
                 .cropped(to: extent)
         }
         if r.vignette != 0 {
-            img = img.applyingFilter("CIVignette", ["inputIntensity": r.vignette * 1.5, "inputRadius": 1.6])
+            img = img.applyingFilter("CIVignette", parameters: ["inputIntensity": r.vignette * 1.5, "inputRadius": 1.6])
         }
         if r.grain > 0, let noise = CIFilter(name: "CIRandomGenerator")?.outputImage {
             // Grey noise around 50%, soft-light blended: 50% grey changes nothing.
             let k = r.grain * 4
             let grey = noise
                 .transformed(by: CGAffineTransform(scaleX: r.grainSize, y: r.grainSize))
-                .applyingFilter("CIColorMatrix", [
+                .applyingFilter("CIColorMatrix", parameters: [
                     "inputRVector": CIVector(x: 0, y: k, z: 0, w: 0),
                     "inputGVector": CIVector(x: 0, y: k, z: 0, w: 0),
                     "inputBVector": CIVector(x: 0, y: k, z: 0, w: 0),
@@ -83,7 +83,7 @@ enum LookRenderer {
                     "inputBiasVector": CIVector(x: 0.5 - k / 2, y: 0.5 - k / 2, z: 0.5 - k / 2, w: 1),
                 ])
                 .cropped(to: extent)
-            img = grey.applyingFilter("CISoftLightBlendMode", ["inputBackgroundImage": img])
+            img = grey.applyingFilter("CISoftLightBlendMode", parameters: ["inputBackgroundImage": img])
         }
         return context.createCGImage(img.cropped(to: extent), from: extent)
     }
