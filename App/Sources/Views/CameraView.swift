@@ -14,7 +14,7 @@ struct CameraView: View {
             ZStack(alignment: .bottom) {
                 Theme.bg.ignoresSafeArea()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
+                    LazyVStack(alignment: .leading, spacing: 12) {
                         if model.connection != .connected || model.shots.isEmpty {
                             ConnectionCard(showPairing: $showPairing)
                         }
@@ -116,31 +116,55 @@ struct CameraView: View {
     }
 
     @ViewBuilder private func cell(_ shot: Shot) -> some View {
+        let state = ShotCell.Values(
+            shot: shot,
+            orientation: model.infos[shot.id]?.orientation,
+            imported: model.isImported(shot),
+            selecting: model.selecting,
+            selected: model.isSelected(shot),
+            excluded: model.isExcluded(shot),
+            badge: model.rawBadge(shot)
+        )
         if model.selecting {
-            Button { model.toggleSelected(shot) } label: { ShotCell(shot: shot) }
+            Button { model.toggleSelected(shot) } label: { ShotCell(state: state, store: model.previews).equatable() }
                 .buttonStyle(.plain)
         } else {
-            NavigationLink(value: shot.id) { ShotCell(shot: shot) }
+            NavigationLink(value: shot.id) { ShotCell(state: state, store: model.previews).equatable() }
                 .buttonStyle(.plain)
         }
     }
 }
 
 /// One thumbnail with its badges.
-struct ShotCell: View {
-    @EnvironmentObject var model: AppModel
-    let shot: Shot
+///
+/// Takes plain values instead of observing the whole model, and is `Equatable`, so a change
+/// elsewhere (an info arriving for another shot, download progress) doesn't redraw every cell.
+struct ShotCell: View, Equatable {
+    struct Values: Equatable {
+        var shot: Shot
+        var orientation: Int?
+        var imported: Bool
+        var selecting: Bool
+        var selected: Bool
+        var excluded: Bool
+        var badge: AppModel.RawBadge?
+    }
+
+    let state: Values
+    let store: PreviewStore
+
+    static func == (a: ShotCell, b: ShotCell) -> Bool { a.state == b.state && a.store === b.store }
 
     var body: some View {
-        let imported = model.isImported(shot)
         Color.clear
-            .aspectRatio(2.0 / 3.0, contentMode: .fit)
-            .overlay(PreviewImage(file: shot.previewFile, maxPixel: 300).scaledToFill())
+            .aspectRatio(1, contentMode: .fit)
+            .overlay(PreviewImage(file: state.shot.previewFile, orientation: state.orientation, store: store, maxPixel: 300)
+                .scaledToFill())
             .clipped()
-            .overlay(imported ? Theme.bg.opacity(0.55) : Color.clear)
+            .overlay(state.imported ? Theme.bg.opacity(0.55) : Color.clear)
             .overlay(alignment: .topTrailing) { badge.padding(5) }
             .overlay(alignment: .bottomTrailing) {
-                if imported {
+                if state.imported {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 15))
                         .foregroundStyle(Color.white.opacity(0.9), Theme.bg)
@@ -148,15 +172,15 @@ struct ShotCell: View {
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                if model.selecting {
-                    Image(systemName: model.isSelected(shot) ? "checkmark.circle.fill" : "circle")
+                if state.selecting {
+                    Image(systemName: state.selected ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 17))
-                        .foregroundStyle(model.isSelected(shot) ? Theme.accent : Color.white.opacity(0.85))
+                        .foregroundStyle(state.selected ? Theme.accent : Color.white.opacity(0.85))
                         .padding(5)
                 }
             }
             .overlay {
-                if model.isExcluded(shot) {
+                if state.excluded {
                     Image(systemName: "nosign").foregroundStyle(Color.white.opacity(0.8))
                 }
             }
@@ -165,7 +189,7 @@ struct ShotCell: View {
     }
 
     @ViewBuilder private var badge: some View {
-        if let b = model.rawBadge(shot) {
+        if let b = state.badge {
             HStack(spacing: 2) {
                 Image(systemName: RawBadgeStyle.symbol(b))
                 Text("RAW")
@@ -208,26 +232,54 @@ enum RawBadgeStyle {
     }
 }
 
-/// Loads a camera preview (cached on disk) and shows it.
+/// Loads a camera preview (cached on disk and, decoded, in memory) and shows it upright.
+///
+/// `orientation` is the photo's EXIF orientation from `/info`. The camera's preview JPEG has none
+/// of its own, so without it a portrait shot shows on its side.
 struct PreviewImage: View {
-    @EnvironmentObject var model: AppModel
     let file: CameraFile?
+    var orientation: Int?
+    let store: PreviewStore
     var maxPixel: CGFloat = 300
-    @State private var image: UIImage?
+    @State private var decoded: DecodedPreview?
+    @State private var decodedID: String?
+
+    init(file: CameraFile?, orientation: Int? = nil, store: PreviewStore, maxPixel: CGFloat = 300) {
+        self.file = file
+        self.orientation = orientation
+        self.store = store
+        self.maxPixel = maxPixel
+        // A cell scrolled back into view shows its picture in the first frame.
+        if let file, let hit = DecodedPreviews.shared.get(file, maxPixel: maxPixel) {
+            _decoded = State(initialValue: hit)
+            _decodedID = State(initialValue: file.id)
+        }
+    }
 
     var body: some View {
         ZStack {
-            if let image {
-                Image(uiImage: image).resizable()
+            if let decoded, decodedID == file?.id {
+                Image(decorative: decoded.image, scale: 1,
+                      orientation: ImageTools.orientation(decoded.pendingOrientation(info: orientation)))
+                    .resizable()
             } else {
                 Theme.surface2
             }
         }
         .task(id: file?.id) {
-            guard let file, image == nil else { return }
-            guard let data = try? await model.previews.data(for: file, size: .view) else { return }
+            guard let file else { decoded = nil; decodedID = nil; return }
+            if decodedID == file.id, decoded != nil { return }
+            if let hit = DecodedPreviews.shared.get(file, maxPixel: maxPixel) {
+                decoded = hit; decodedID = file.id
+                return
+            }
+            guard let data = try? await store.data(for: file, size: .view), !Task.isCancelled else { return }
             let px = maxPixel
-            image = await Task.detached(priority: .utility) { ImageTools.thumbnail(data, maxPixel: px) }.value
+            guard let d = await Task.detached(priority: .userInitiated, operation: { ImageTools.thumbnail(data, maxPixel: px) }).value
+            else { return }
+            DecodedPreviews.shared.set(d, file, maxPixel: px)
+            decoded = d
+            decodedID = file.id
         }
     }
 }

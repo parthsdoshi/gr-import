@@ -65,8 +65,10 @@ struct ImportingView: View {
                             SectionLabel("Just saved")
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 4), spacing: 3) {
                                 ForEach(Array(saved), id: \.id) { q in
-                                    Color.clear.aspectRatio(2.0 / 3.0, contentMode: .fit)
-                                        .overlay(PreviewImage(file: q.planned.file.kind == .raw ? nil : q.planned.file).scaledToFill())
+                                    Color.clear.aspectRatio(1, contentMode: .fit)
+                                        .overlay(PreviewImage(file: q.planned.file.kind == .raw ? nil : q.planned.file,
+                                                              orientation: model.infos[q.planned.shotID]?.orientation,
+                                                              store: model.previews).scaledToFill())
                                         .clipped()
                                         .clipShape(RoundedRectangle(cornerRadius: 3))
                                 }
