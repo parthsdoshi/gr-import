@@ -26,6 +26,7 @@ struct LookEditorView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     nameField
+                    LookPreviewCard(look: look)
                     basePicker
                     parameterList
                     if written != nil { finishOnCamera }
