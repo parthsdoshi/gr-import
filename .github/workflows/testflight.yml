@@ -5,6 +5,11 @@ name: TestFlight
 
 on:
   workflow_dispatch:
+    inputs:
+      upload:
+        description: "Upload to TestFlight (untick to only build and sign an .ipa and print its signature)"
+        type: boolean
+        default: true
   push:
     branches: [testflight]   # pushing to this branch also uploads a build
 
@@ -61,19 +66,13 @@ jobs:
           brew install xcodegen
           xcodegen generate
 
-      - name: Revoke development certificates left by earlier runs
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          AUTH_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
-        run: |
-          python3 -m pip install --quiet --break-system-packages pyjwt cryptography || python3 -m pip install --quiet pyjwt cryptography
-          python3 ci/revoke_ci_certs.py
-
+      # Archive ad-hoc signed ("-"), with no certificate. Signing for real happens at export,
+      # where Apple's cloud-managed distribution certificate signs the app. Signing the archive
+      # with automatic signing instead made Xcode create a new Apple Development certificate on
+      # every run (the runner's keychain starts empty), which then had to be revoked, and each
+      # revocation emailed the account holder. The ad-hoc signature still carries the
+      # entitlements (Hotspot), which export keeps.
       - name: Archive
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
           xcodebuild archive \
             -project GRImport.xcodeproj \
@@ -81,17 +80,23 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/GRImport.xcarchive" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" \
-            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            PROVISIONING_PROFILE_SPECIFIER= \
             CURRENT_PROJECT_VERSION=${{ github.run_number }}
+          ENT=$(codesign -d --entitlements - --xml "$RUNNER_TEMP/GRImport.xcarchive/Products/Applications/GRImport.app" | plutil -p -)
+          echo "$ENT"
+          grep -q HotspotConfiguration <<<"$ENT" || { echo "::error::The archived app lost its Hotspot entitlement"; exit 1; }
 
-      - name: Upload to TestFlight
+      - name: Sign with the cloud distribution certificate and upload to TestFlight
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
         run: |
+          if [ "${{ github.event_name == 'workflow_dispatch' && !inputs.upload }}" = true ]; then
+            plutil -replace destination -string export "$RUNNER_TEMP/ExportOptions.plist"
+          fi
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/GRImport.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
@@ -100,6 +105,13 @@ jobs:
             -authenticationKeyPath "$RUNNER_TEMP/AuthKey.p8" \
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      - name: Show the exported app's signature
+        if: github.event_name == 'workflow_dispatch' && !inputs.upload
+        run: |
+          cd "$RUNNER_TEMP/export" && ls -la && unzip -q *.ipa
+          codesign -dvv Payload/GRImport.app 2>&1 | grep -E "Authority|TeamIdentifier|Identifier"
+          codesign -d --entitlements - --xml Payload/GRImport.app | plutil -p -
 
       - name: Remove the API key
         if: always()
