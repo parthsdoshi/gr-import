@@ -111,10 +111,11 @@ final class LibraryMatchTests: XCTestCase {
         // The camera's clock is 1 h 3 min 7 s behind what Photos recorded, for every shot.
         let offset: TimeInterval = 3787
         let shots = (1...6).map { shot($0) }
+        let times: [TimeInterval] = [0, 47, 130, 151, 260, 333]
         var dates: [String: Date] = [:]
         var library: [LibraryAsset] = []
         for (k, s) in shots.enumerated() {
-            let d = t0.addingTimeInterval(Double(k) * 47)
+            let d = t0.addingTimeInterval(times[k])
             dates[s.id] = d
             if k < 5 { library.append(LibraryAsset(filenames: ["IMG_\(100 + k).JPG"], date: d.addingTimeInterval(offset))) }
         }
@@ -122,6 +123,22 @@ final class LibraryMatchTests: XCTestCase {
         XCTAssertEqual(r.files, Set(shots.prefix(5).map { $0.jpeg!.id }))
         XCTAssertEqual(r.clockOffsets, [offset])
         XCTAssertEqual(r.shotsByDate, 5)
+    }
+
+    func testSteadyRhythmIsTooAmbiguousForAnOffset() {
+        // Six shots exactly 47 s apart and five renamed items: shifted by one frame fits as well
+        // as not shifted, so nothing is claimed.
+        let shots = (1...6).map { shot($0) }
+        var dates: [String: Date] = [:]
+        var library: [LibraryAsset] = []
+        for (k, s) in shots.enumerated() {
+            let d = t0.addingTimeInterval(Double(k) * 47)
+            dates[s.id] = d
+            if k < 5 { library.append(LibraryAsset(filenames: ["IMG_\(100 + k).JPG"], date: d.addingTimeInterval(3787))) }
+        }
+        let r = LibraryMatcher.matchDetailed(shots: shots, dates: dates, library: library)
+        XCTAssertTrue(r.clockOffsets.isEmpty)
+        XCTAssertTrue(r.files.isEmpty)
     }
 
     func testOffsetFromNamedShotsHelpsRenamedOnes() {

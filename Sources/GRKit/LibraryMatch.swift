@@ -213,14 +213,20 @@ public enum LibraryMatcher {
             // offset must stand well above that. Two name matches are enough on their own.
             let chance = Double(datePairs) * 5 / (2 * window)
             let dateThreshold = max(3, Int((chance + 4 * chance.squareRoot()).rounded(.up)) + 1)
-            let best = Set(nameVotes.keys).union(dateVotes.keys)
+            let ranked = Set(nameVotes.keys).union(dateVotes.keys)
                 .filter { o in abs(o) > 4 && !tried.contains { abs($0 - o) <= 4 } }
                 .map { o in (o, support(nameVotes, o), support(dateVotes, o)) }
                 .filter { $0.1 >= 2 || $0.2 >= dateThreshold }
-                .max { a, b in
-                    (a.1, a.2, -abs(a.0)) < (b.1, b.2, -abs(b.0))
+                .sorted { a, b in
+                    (a.1, a.2, -abs(a.0)) > (b.1, b.2, -abs(b.0))
                 }
-            guard let pick = best else { break }
+            guard let pick = ranked.first else { break }
+            // Capture times alone, and another offset nearly as good (shots at a steady rhythm,
+            // where shifting by one frame fits as well): too ambiguous to call either way.
+            if pick.1 < 2, let next = ranked.first(where: { abs($0.0 - pick.0) > 4 }),
+               Double(next.2) >= 0.8 * Double(pick.2) {
+                break
+            }
             let o = pick.0
             tried.append(o)
             let offset = TimeInterval(o)
