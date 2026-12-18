@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// The arithmetic behind the full-screen photo viewer, kept out of UIKit so it can be tested.
 public enum ViewerMath {
