@@ -133,7 +133,6 @@ final class AppModel: ObservableObject {
         }
         journal = j
         session = j.snapshot
-        dropStaleReports()
         let camera = CameraClient()
         client = camera
         previews = PreviewStore(client: camera)
@@ -146,6 +145,7 @@ final class AppModel: ObservableObject {
         }
         applySaverOptions()
         background.onExpire = { [weak self] in self?.pause() }
+        dropStaleReports()
     }
 
     // MARK: Derived data
