@@ -45,7 +45,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         NSBluetoothAlwaysUsageDescription: "GR Import uses Bluetooth to wake your Ricoh GR, turn its Wi-Fi on and read or write its Custom Image Control slots."
         NSPhotoLibraryAddUsageDescription: "GR Import saves the photos you import from your camera to Photos."
-        NSPhotoLibraryUsageDescription: "GR Import puts imported photos into the album you choose."
+        NSPhotoLibraryUsageDescription: "GR Import puts imported photos into the album you choose, and checks which camera shots are already in Photos so it does not import them twice."
         NSLocalNetworkUsageDescription: "GR Import talks to your camera over its own Wi-Fi network to list and download photos."
         UIBackgroundModes: [bluetooth-central]
         BGTaskSchedulerPermittedIdentifiers: [$(PRODUCT_BUNDLE_IDENTIFIER).import]

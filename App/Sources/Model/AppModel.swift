@@ -59,6 +59,8 @@ final class AppModel: ObservableObject {
     @Published var selecting = false
     @Published private(set) var session: SessionState { didSet { derived = Derived() } }
     @Published private(set) var infos: [String: PhotoInfo] = [:] { didSet { derived = Derived() } }
+    /// Camera files found already in the photo library (imported by another app), by `LibraryMatcher`.
+    @Published private(set) var inLibrary: Set<String> = [] { didSet { derived = Derived() } }
     @Published private(set) var liveBytes: [String: Int64] = [:]
     @Published private(set) var isImporting = false
     @Published private(set) var isPausing = false
@@ -123,6 +125,9 @@ final class AppModel: ObservableObject {
         settings = Store.load(AppSettings.self, "settings.json") ?? AppSettings()
         library = Store.load([ImageControlLook].self, "looks.json") ?? []
         infos = Store.load([String: PhotoInfo].self, "info-cache.json") ?? [:]
+        if let saved = Store.load(LibraryMatches.self, "library-matches.json"), saved.cameraID == session.cameraID {
+            inLibrary = saved.files
+        }
         applySaverOptions()
         background.onExpire = { [weak self] in self?.pause() }
     }
@@ -148,14 +153,27 @@ final class AppModel: ObservableObject {
 
     func isImported(_ shot: Shot) -> Bool {
         guard let main = shot.jpeg ?? shot.raw ?? shot.movie else { return false }
-        return session.imported.contains(main.id)
+        return isFileImported(main)
     }
+
+    func isFileImported(_ f: CameraFile) -> Bool {
+        session.imported.contains(f.id) || inLibrary.contains(f.id)
+    }
+
+    /// True when the shot counts as imported only because it was found in the photo library.
+    func isOnlyInLibrary(_ shot: Shot) -> Bool {
+        guard let main = shot.jpeg ?? shot.raw ?? shot.movie else { return false }
+        return !session.imported.contains(main.id) && inLibrary.contains(main.id)
+    }
+
+    /// The import ledger plus what was found in the library.
+    private var ledger: Set<String> { inLibrary.isEmpty ? session.imported : session.imported.union(inLibrary) }
 
     func report(_ shot: Shot) -> ExposureReport? { session.exposure[shot.id] }
 
     /// Why (if at all) this shot's DNG will be imported.
     func rawBadge(_ shot: Shot) -> RawBadge? {
-        guard let raw = shot.raw, !session.imported.contains(raw.id) else { return nil }
+        guard let raw = shot.raw, !isFileImported(raw) else { return nil }
         if shot.jpeg == nil { return nil }
         if session.selection.rawMarked.contains(shot.id) { return .picked }
         if rawDeclined.contains(shot.id) { return nil }
@@ -227,7 +245,7 @@ final class AppModel: ObservableObject {
 
     var cardStatus: CardStatus {
         if let c = derived.cardStatus { return c }
-        let c = CardStatus.compute(shots: shots, imported: session.imported, storage: storage)
+        let c = CardStatus.compute(shots: shots, imported: ledger, storage: storage)
         derived.cardStatus = c
         return c
     }
@@ -366,6 +384,7 @@ final class AppModel: ObservableObject {
             try? journal.switchCamera(to: id)
             if before != nil && before != id {
                 infos = [:]
+                inLibrary = []
                 await previews.clear()
             }
             refreshSession()
@@ -452,6 +471,8 @@ final class AppModel: ObservableObject {
             var newInfos: [String: PhotoInfo] = [:]
             var newReports: [String: ExposureReport] = [:]
             var lastFlush = Date()
+            // Shots already in Photos, from the infos saved last time; again at the end with all of them.
+            if !infos.isEmpty { await matchLibrary() }
             for shot in queue {
                 if Task.isCancelled { break }
                 if infos[shot.id] == nil, let f = shot.jpeg ?? shot.raw ?? shot.movie,
@@ -471,6 +492,7 @@ final class AppModel: ObservableObject {
             }
             await applyInfoBatch(newInfos, newReports)
             saveInfoCache(force: true)
+            if !Task.isCancelled { await matchLibrary() }
         }
     }
 
@@ -529,6 +551,31 @@ final class AppModel: ObservableObject {
         refreshSession()
     }
 
+    // MARK: Photos already in the library
+
+    struct LibraryMatches: Codable {
+        var cameraID: String?
+        var files: Set<String>
+    }
+
+    /// Marks shots that are already in the photo library (imported by another app, e.g. GR WORLD)
+    /// as imported. Looks only at library items from the days the camera's shots were taken.
+    func matchLibrary() async {
+        guard settings.matchLibrary, !shots.isEmpty else { return }
+        var dates: [String: Date] = [:]
+        for shot in shots { if let d = infos[shot.id]?.captureDate() { dates[shot.id] = d } }
+        guard let first = dates.values.min(), let last = dates.values.max() else { return }
+        let margin: TimeInterval = 27 * 3600   // the camera's clock has no time zone
+        guard let library = await LibraryScanner.assets(from: first - margin, to: last + margin) else { return }
+        let list = shots
+        let found = await Task.detached(priority: .utility) {
+            LibraryMatcher.match(shots: list, dates: dates, library: library)
+        }.value
+        guard settings.matchLibrary else { return }
+        if found != inLibrary { inLibrary = found }
+        Store.save(LibraryMatches(cameraID: session.cameraID, files: found), "library-matches.json")
+    }
+
     // MARK: Planning
 
     /// Exposure reports as the planner should see them: your "RAW off" overrides and the
@@ -558,7 +605,7 @@ final class AppModel: ObservableObject {
             selection.shots = []
         }
         var plan = ImportPlanner.plan(shots: shotsInStorage, selection: selection, rules: rules,
-                                      exposure: exposureForPlanning(), imported: session.imported)
+                                      exposure: exposureForPlanning(), imported: ledger)
         // "Always" still respects a shot where you switched the RAW off.
         if settings.rawAlways && !rawDeclined.isEmpty {
             plan.files.removeAll { $0.file.kind == .raw && $0.reason == .rawAll && rawDeclined.contains($0.shotID) }
@@ -770,6 +817,14 @@ final class AppModel: ObservableObject {
             try? journal.update { $0.exposure = [:] }
             refreshSession()
             if connection == .connected { startInfoLoop() }
+        }
+        if settings.matchLibrary != old.matchLibrary {
+            if settings.matchLibrary {
+                Task { await matchLibrary() }
+            } else {
+                inLibrary = []
+                Store.save(LibraryMatches(cameraID: session.cameraID, files: []), "library-matches.json")
+            }
         }
         if settings.notifyCardFullyImported && !old.notifyCardFullyImported {
             UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }

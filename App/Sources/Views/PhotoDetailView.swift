@@ -95,7 +95,7 @@ struct PhotoDetailView: View {
     @ViewBuilder private func optionsList(_ shot: Shot) -> some View {
         VStack(spacing: 0) {
             if let raw = shot.raw, shot.jpeg != nil {
-                let imported = model.session.imported.contains(raw.id)
+                let imported = model.isFileImported(raw)
                 Toggle(isOn: Binding(get: { model.willBringRAW(shot) }, set: { model.setRAW(shot, on: $0) })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Bring the RAW")
