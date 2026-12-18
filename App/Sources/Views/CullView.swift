@@ -30,6 +30,10 @@ struct CullView: View {
             PhotoPager(shots: shots, state: state, model: model, onClose: onClose,
                        onFlickUp: { decide(.liked, animated: false) })
                 .ignoresSafeArea()
+            if let shot, model.isImported(shot), !showSummary {
+                // Already imported: dimmed a little, as in the grid.
+                Color.black.opacity(0.25).ignoresSafeArea().allowsHitTesting(false)
+            }
             HeartBurst(trigger: burst)
             if !state.dragging, !showSummary, let shot {
                 VStack(spacing: 0) {
@@ -132,36 +136,47 @@ struct CullView: View {
     private func bottom(_ shot: Shot) -> some View {
         let liked = model.isLiked(shot)
         return VStack(spacing: 14) {
+            if let line = ViewerText.details(model.infos[shot.id]) {
+                Text(line).font(Theme.mono(12)).foregroundStyle(Theme.text2).lineLimit(1).minimumScaleFactor(0.8)
+                    .padding(.horizontal, 16)
+            }
             HStack(spacing: 8) {
-                if let line = ViewerText.details(model.infos[shot.id]) {
-                    Text(line).font(Theme.mono(12)).foregroundStyle(Theme.text2).lineLimit(1).minimumScaleFactor(0.8)
-                }
-                if let b = model.rawBadge(shot) {
-                    HStack(spacing: 3) {
-                        Image(systemName: RawBadgeStyle.symbol(b))
-                        Text("RAW")
-                    }
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(RawBadgeStyle.color(b))
-                }
                 if model.isImported(shot) {
-                    Label(model.isOnlyInLibrary(shot) ? "In Photos" : "Imported", systemImage: "checkmark.circle.fill")
+                    let inPhotos = model.isOnlyInLibrary(shot)
+                    Label(inPhotos ? "In Photos" : "Already imported",
+                          systemImage: inPhotos ? "photo.on.rectangle" : "checkmark")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Theme.ok)
+                        .foregroundStyle(Theme.text)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(Color.black.opacity(0.5)))
+                }
+                if let raw = model.rawChoice(shot) {
+                    RawSwitch(choice: raw) { model.setRAW(shot, on: !raw.on) }
+                        .contextMenu {
+                            if raw.byYou {
+                                Button { model.resetRAW(shot) } label: {
+                                    Label("Let the app decide", systemImage: "arrow.uturn.backward")
+                                }
+                            }
+                        }
                 }
             }
+            .padding(.horizontal, 16)
             strip
+            // Skip on the left, Like on the right (thumb-side), a small Back (undo) between.
             HStack(alignment: .top) {
-                RoundAction(symbol: "xmark", caption: "Skip", size: 66) { decide(.skipped) }
+                RoundAction(symbol: "xmark", caption: "Skip", size: 76, fill: Theme.surface2, glass: true) { decide(.skipped) }
                 Spacer()
-                RoundAction(symbol: "heart.fill", caption: liked ? "Liked" : "Like · or flick up", size: 84,
+                RoundAction(symbol: "arrow.uturn.backward", caption: "Back", size: 48, glass: true) { back() }
+                    .disabled(!deck.canGoBack)
+                    .opacity(deck.canGoBack ? 1 : 0.4)
+                    .padding(.top, 14)
+                Spacer()
+                RoundAction(symbol: "heart.fill", caption: liked ? "Liked" : "Like · or flick up", size: 76,
                             fill: liked ? .white : Theme.accent, tint: liked ? Theme.accent : Color(hex: 0x140700)) {
                     toggleLike(shot)
                 }
-                Spacer()
-                RoundAction(symbol: "arrow.uturn.backward", caption: "Back", size: 66) { back() }
-                    .disabled(!deck.canGoBack)
-                    .opacity(deck.canGoBack ? 1 : 0.4)
             }
             .padding(.horizontal, 26)
         }
@@ -210,6 +225,8 @@ private struct RoundAction: View {
     let size: CGFloat
     var fill: Color = Color.white.opacity(0.1)
     var tint: Color = Theme.text
+    /// Liquid Glass on iOS 26.
+    var glass = false
     let action: () -> Void
 
     var body: some View {
@@ -221,11 +238,22 @@ private struct RoundAction: View {
                     .frame(width: size, height: size)
                     .background(Circle().fill(fill))
                     .overlay(Circle().stroke(Color.white.opacity(fill == Theme.accent || fill == .white ? 0 : 0.18)))
+                    .glassCircle(glass)
                 Text(caption).font(.system(size: 11)).foregroundStyle(Theme.text2)
             }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(caption)
+    }
+}
+
+private extension View {
+    @ViewBuilder func glassCircle(_ on: Bool) -> some View {
+        if on, #available(iOS 26.0, *) {
+            self.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            self
+        }
     }
 }
 
@@ -283,8 +311,11 @@ private struct CullSummary: View {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: "heart.fill").foregroundStyle(Theme.accent)
                             Text("\(shots.count) liked").font(.system(size: 30, weight: .bold))
-                            Text("of \(total)").font(.system(size: 20)).foregroundStyle(Theme.text2)
+                            if summary.bytes > 0 {
+                                Text("· " + Bytes.format(summary.bytes)).font(.system(size: 20)).foregroundStyle(Theme.text2)
+                            }
                         }
+                        Text("of \(total) looked at").font(Theme.mono(12)).foregroundStyle(Theme.text2)
                     }
                     if !shots.isEmpty {
                         LazyVGrid(columns: columns, spacing: 3) {
@@ -358,6 +389,13 @@ private struct CullSummary: View {
                     }
                     .buttonStyle(DockButtonStyle())
                     .disabled(model.connection != .connected || model.isImporting)
+                    Button {
+                        model.filter = .liked
+                        done()
+                    } label: {
+                        Text("Review liked")
+                    }
+                    .buttonStyle(DockButtonStyle(primary: false))
                     Text(model.connection != .connected ? "Connect to the camera to import. Your likes are saved."
                          : model.isImporting ? "An import is running. Your likes are saved for the next one."
                          : "Or later: they stay under ♥ Liked in the grid.")
