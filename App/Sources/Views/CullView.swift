@@ -110,7 +110,7 @@ struct CullView: View {
                     .frame(width: 36, height: 36)
                     .background(Circle().fill(Color.black.opacity(0.45)))
             }
-            .accessibilityLabel("Close")
+            .accessibilityLabel(likedCount > 0 ? "Close. Your likes are kept" : "Close")
             Spacer()
             VStack(spacing: 2) {
                 Text(shot.previewFile?.name ?? shot.stem).font(.system(size: 15, weight: .semibold))
@@ -190,9 +190,10 @@ struct CullView: View {
             }
             .padding(.horizontal, 16)
             strip
-            // Skip on the left, Like on the right (thumb-side), a small Back (undo) between.
+            // Skip on the left (an arrow, not an X: it only moves on, it never drops likes),
+            // Like on the right (thumb-side), a small Back (undo) between.
             HStack(alignment: .top) {
-                RoundAction(symbol: "xmark", caption: "Skip", size: 76, fill: Theme.surface2, glass: true) { decide(.skipped) }
+                RoundAction(symbol: "arrow.right", caption: "Skip", size: 76, fill: Theme.surface2, glass: true) { decide(.skipped) }
                 Spacer()
                 RoundAction(symbol: "arrow.uturn.backward", caption: "Back", size: 48, glass: true) { back() }
                     .disabled(!deck.canGoBack)
